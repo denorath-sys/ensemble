@@ -1,4 +1,5 @@
 // Plain data types shared with the UI. No Node imports here.
+import type { AgentEvent } from '@ensemble/adapters/types'
 
 export const APPROVAL_LEVELS = ['auto', 'big_decisions', 'every_step'] as const
 export type ApprovalLevel = (typeof APPROVAL_LEVELS)[number]
@@ -47,6 +48,49 @@ export interface OpenFolderInput {
 export type OpenFolderResult =
   | { status: 'opened'; project: ProjectDetail }
   | { status: 'needs_init'; path: string; name: string }
+
+export type AgentStatus = 'idle' | 'working' | 'waiting' | 'stopped' | 'error'
+export type TaskStatus = 'todo' | 'in_progress' | 'in_review' | 'done' | 'blocked' | 'cancelled'
+
+export interface Activity {
+  id: number
+  at: number
+  event: AgentEvent
+}
+
+export interface AgentCard {
+  id: string
+  adapter: string
+  role: string
+  status: AgentStatus
+  /** Latest run, oldest entry first. */
+  activity: Activity[]
+}
+
+export interface Task {
+  id: string
+  title: string
+  status: TaskStatus
+  /** The agent's closing message, or why the task stopped. */
+  result: string | null
+  /** The agent can pick up where it stopped. */
+  canContinue: boolean
+  createdAt: number
+}
+
+export interface Team {
+  agents: AgentCard[]
+  tasks: Task[]
+}
+
+export interface StartTaskInput {
+  projectId: string
+  prompt: string
+  /** Set once the user agreed to save their own changes as a checkpoint first. */
+  saveChanges?: boolean
+}
+
+export type StartTaskResult = { status: 'started' } | { status: 'needs_save' }
 
 /** An error whose message is written for the user. */
 export class UserError extends Error {

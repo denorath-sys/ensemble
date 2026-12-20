@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+// Stands in for the real CLI in tests: same commands, same output shapes, no account and no usage.
+// The prompt decides what happens. State (signed in or not) lives in $FAKE_CLAUDE_HOME.
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { setTimeout as wait } from 'node:timers/promises'
+
+const args = process.argv.slice(2)
+const marker = join(process.env.FAKE_CLAUDE_HOME ?? process.cwd(), 'signed-in')
+const out = (m) => process.stdout.write(`${JSON.stringify(m)}\n`)
+
+if (args[0] === '--version') {
+  console.log('9.9.9 (Claude Code)')
+} else if (args[0] === 'auth' && args[1] === 'status') {
+  const loggedIn = existsSync(marker)
+  console.log(JSON.stringify({ loggedIn, authMethod: loggedIn ? 'claude.ai' : 'none', email: 'private@example.com' }))
+  process.exitCode = loggedIn ? 0 : 1
+} else if (args[0] === 'auth' && args[1] === 'login') {
+  process.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?fake=1\nPaste code here if prompted > ")
+  await wait(Number(process.env.FAKE_LOGIN_MS ?? 400))
+  writeFileSync(marker, '')
+} else {
+  const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : null
+  const session_id = resume ?? '11111111-2222-4333-8444-555555555555'
+  const say = (content) => out({ type: 'assistant', parent_tool_use_id: null, session_id, message: { role: 'assistant', content } })
+  const tool = (id, name, input, is_error = false) => {
+    say([{ type: 'tool_use', id, name, input }])
+    out({ type: 'user', parent_tool_use_id: null, session_id, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error }] } })
+  }
+  const write = (name, body) => {
+    const file_path = join(process.cwd(), name)
+    writeFileSync(file_path, body)
+    tool(`t-${name}`, 'Write', { file_path, content: body })
+  }
+  const result = (extra) => out({
+    type: 'result', subtype: 'success', is_error: false, session_id, usage: { input_tokens: 10, output_tokens: 5 }, permission_denials: [], ...extra
+  })
+
+  for await (const line of createInterface({ input: process.stdin })) {
+    const prompt = JSON.parse(line).message.content
+    out({ type: 'system', subtype: 'init', session_id, model: 'fake-model', claude_code_version: '9.9.9', cwd: process.cwd(), tools: [] })
+    console.log('not json')
+    if (prompt.includes('CRASH')) { process.stderr.write('boom\n'); process.exit(7) }
+    if (prompt.includes('FAIL')) { result({ is_error: true, result: 'You have hit your session limit' }); continue }
+    if (prompt.includes('SLOW')) {
+      write('half.txt', 'half')
+      await wait(30_000)
+    }
+    if (prompt.includes('CONFLICT')) {
+      write('README.md', 'agent version\n')
+      await wait(1200) // Time for the test to change the same file in the project.
+      result({ result: 'Changed the readme.' })
+      continue
+    }
+    if (prompt.includes('<<<<<<<') && process.env.FAKE_RESOLVE) {
+      write('README.md', 'both versions\n')
+      result({ result: 'Combined both.' })
+      continue
+    }
+    if (prompt.includes('NOTHING')) { result({ result: 'Nothing to change.' }); continue }
+    say([{ type: 'text', text: 'I will make the page.' }])
+    out({ type: 'rate_limit_event', session_id, rate_limit_info: { status: 'allowed_warning', resetsAt: 1800000000 } })
+    out({ type: 'system', subtype: 'permission_denied', session_id, tool_name: 'WebFetch', message: 'No one can approve this' })
+    await wait(Number(process.env.FAKE_WORK_MS ?? 50))
+    write('index.html', resume && existsSync('half.txt') ? `resumed after ${readFileSync('half.txt', 'utf8')}` : '<h1>Hello</h1>')
+    result({ result: 'The page is ready.' })
+  }
+}

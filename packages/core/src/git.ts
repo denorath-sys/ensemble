@@ -1,11 +1,25 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { appendFile, mkdir, readFile } from 'node:fs/promises'
+import { devNull } from 'node:os'
+import { dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { UserError } from './types'
 
 const run = promisify(execFile)
 
-/** Commits are made as Ensemble, so the app works without a git identity set up. */
-const IDENTITY = ['-c', 'user.name=Ensemble', '-c', 'user.email=ensemble@localhost', '-c', 'commit.gpgsign=false']
+/**
+ * Commits are made as Ensemble, so the app works without a git identity set up.
+ * Hooks are off: they are programs, and a checkpoint must not start any.
+ */
+const OURS = [
+  '-c', 'user.name=Ensemble', '-c', 'user.email=ensemble@localhost',
+  '-c', 'commit.gpgsign=false', '-c', `core.hooksPath=${devNull}`
+]
+
+/** Files that usually hold secrets. Kept out of checkpoints. */
+export const SECRET_PATTERNS = ['.env', '.env.*', '!.env.example', '*.pem', '*.key', '*.p12', '*.keystore', 'id_rsa', 'id_ed25519']
+const EXCLUDE_HEADER = '# Added by Ensemble: files that usually hold secrets'
 
 /** GIT_DIR and friends from the parent process would point git at the wrong repo. */
 function cleanEnv(): NodeJS.ProcessEnv {
@@ -23,7 +37,7 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
     const { stdout } = await run('git', args, { cwd, env: cleanEnv(), maxBuffer: 32 * 1024 * 1024 })
     return stdout.trim()
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && existsSync(cwd)) {
       throw new UserError('Git is not installed on this computer. Ensemble needs it to keep checkpoints.')
     }
     throw error
@@ -57,6 +71,85 @@ export async function initRepo(dir: string): Promise<void> {
 /** Commits everything that is not ignored. Returns the new commit id. */
 export async function commitAll(dir: string, message: string): Promise<string> {
   await git(dir, 'add', '--all')
-  await git(dir, ...IDENTITY, 'commit', '--quiet', '--allow-empty', '--no-verify', '-m', message)
+  await git(dir, ...OURS, 'commit', '--quiet', '--allow-empty', '-m', message)
   return git(dir, 'rev-parse', 'HEAD')
+}
+
+/** Ignores secret files for this computer only, without changing the user's own files. */
+export async function excludeSecrets(dir: string): Promise<void> {
+  const file = resolve(dir, await git(dir, 'rev-parse', '--git-path', 'info/exclude'))
+  if (existsSync(file) && (await readFile(file, 'utf8')).includes(EXCLUDE_HEADER)) return
+  await mkdir(dirname(file), { recursive: true })
+  await appendFile(file, `\n${EXCLUDE_HEADER}\n${SECRET_PATTERNS.join('\n')}\n`)
+}
+
+export async function hasChanges(dir: string): Promise<boolean> {
+  return (await git(dir, 'status', '--porcelain')) !== ''
+}
+
+/** The repository's shared .git folder, also when `dir` is a worktree. */
+export async function gitDir(dir: string): Promise<string> {
+  return resolve(dir, await git(dir, 'rev-parse', '--git-common-dir'))
+}
+
+/**
+ * Puts the agent's worktree on `branch`, creating either if needed. New
+ * branches start at the project's current commit. The worktree must be clean.
+ */
+export async function useWorktree(project: string, worktree: string, branch: string): Promise<void> {
+  const exists = (await git(project, 'branch', '--list', branch)) !== ''
+  const head = await git(project, 'rev-parse', 'HEAD')
+  const target = exists ? [branch] : ['-b', branch, head]
+  if (existsSync(worktree)) {
+    await git(worktree, ...OURS, 'checkout', '--quiet', ...target)
+    return
+  }
+  await git(project, 'worktree', 'prune')
+  await mkdir(dirname(worktree), { recursive: true })
+  await git(project, ...OURS, 'worktree', 'add', '--quiet', ...(exists ? [worktree, branch] : ['-b', branch, worktree, head]))
+}
+
+/** Merges into the project folder. Returns the new commit, or null when git refused; the folder is then unchanged. */
+export async function mergeBranch(project: string, branch: string, message: string): Promise<string | null> {
+  try {
+    await git(project, ...OURS, 'merge', '--quiet', '--no-ff', '-m', message, branch)
+  } catch (error) {
+    if (error instanceof UserError) throw error
+    await git(project, 'merge', '--abort').catch(() => {}) // Nothing to abort if it never started.
+    return null
+  }
+  return git(project, 'rev-parse', 'HEAD')
+}
+
+/** Leaves the branch so it can be deleted once its work is in the project. */
+export async function retireBranch(worktree: string, branch: string): Promise<void> {
+  await git(worktree, ...OURS, 'checkout', '--quiet', '--detach')
+  await git(worktree, 'branch', '--quiet', '-D', branch)
+}
+
+/**
+ * Brings the project's newer commits into a task branch. Returns true when both
+ * sides changed the same lines: the files then hold conflict markers to sort out.
+ */
+export async function catchUp(worktree: string, commit: string): Promise<boolean> {
+  try {
+    await git(worktree, ...OURS, 'merge', '--quiet', '-m', 'Catch up with the project', commit)
+    return false
+  } catch (error) {
+    if ((await git(worktree, 'ls-files', '--unmerged')) !== '') return true
+    throw error
+  }
+}
+
+export async function hasConflictMarkers(dir: string): Promise<boolean> {
+  try {
+    return (await git(dir, 'grep', '--untracked', '-lE', '^(<{7}|>{7}) ')) !== ''
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return false // git grep: nothing found
+    throw error
+  }
+}
+
+export async function removeWorktree(project: string, worktree: string): Promise<void> {
+  await git(project, 'worktree', 'remove', '--force', worktree)
 }

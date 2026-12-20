@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { api, messageOf } from './api'
 import { ApprovalPicker } from './ApprovalPicker'
 import { Dialog } from './Dialog'
+import { TeamPanel } from './TeamPanel'
 
 interface Props {
   project: ProjectDetail
@@ -52,16 +53,9 @@ export function Board({ project, onChange, onError, onForgotten }: Props) {
       </section>
 
       <ApprovalPicker value={project.approvalLevel} onChange={(approvalLevel) => save({ approvalLevel })} />
+      <p className="hint">For now you approve by starting each task yourself. Questions during a task come in a later version.</p>
 
-      <div className="columns">
-        <section>
-          <h3>Team</h3>
-          <p className="empty">No agents yet. Claude Code is the first one, and it arrives with the next version.</p>
-        </section>
-        <section>
-          <h3>Tasks</h3>
-          <p className="empty">Tasks appear here once the project has a team.</p>
-        </section>
+      <TeamPanel project={project} onError={onError} onMerged={onChange}>
         <section>
           <h3>Checkpoints</h3>
           <ol className="timeline">
@@ -73,7 +67,7 @@ export function Board({ project, onChange, onError, onForgotten }: Props) {
             ))}
           </ol>
         </section>
-      </div>
+      </TeamPanel>
 
       {forgetting && (
         <Dialog

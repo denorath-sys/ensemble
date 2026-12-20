@@ -1,6 +1,6 @@
 # Ensemble: plan
 
-Status: **approved 2026-12-20**. Milestone 1 is built and waiting for your test. Written 2026-12-20.
+Status: **approved 2026-12-20**. Milestone 1 is built. Milestone 2 is built and tested with a stand-in for Claude Code; a real task needs the user's sign-in. The user is at sea and cannot test, so Claude does the testing. Written 2026-12-20.
 
 ## 1. This Mac
 
@@ -8,7 +8,7 @@ Status: **approved 2026-12-20**. Milestone 1 is built and waiting for your test.
 |---|---|
 | System | macOS 27.2.1, Apple M1, 16 GB RAM, 53 GB free |
 | Ready | Node 26.0.0, npm 11.12.1, git 2.54.0 (name and email set), Homebrew, Xcode 27.3 |
-| Claude Code | No standalone CLI. The Claude desktop app carries its own copy (2.1.352); `claude auth status` on it says not signed in |
+| Claude Code | 2.1.353, installed 2026-12-20 with the official installer. Not signed in |
 | Codex CLI | Not installed (latest on npm: 0.179.0) |
 | Gemini CLI | Not installed (latest on npm: 0.74.1), and not the right tool any more, see 2.1 |
 

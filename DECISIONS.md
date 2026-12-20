@@ -22,3 +22,26 @@ Newest milestone last. Each entry says what was chosen and why.
 - A moved project can be opened from its new place, but as a new entry: its goal and checkpoint list do not follow.
 - The packages are used as source and bundled into the app. Publishing them separately needs a build step.
 - Only tested on macOS.
+
+## Milestone 2 (2026-12-20)
+
+Checked against Claude Code 2.1.353.
+
+- **`claude auth login` runs without a terminal**, so there is no `node-pty`. It opens the provider's own page. Ensemble reads only `loggedIn` and `authMethod` from `auth status`, and ignores the account's email.
+- **`--bare` is not used**, because it ignores the subscription.
+- **No settings files are loaded (`--setting-sources ''`, `--strict-mcp-config`).** With `-p`, a project's own settings could start hooks or servers without asking. The cost: the project's and the user's CLAUDE.md are not read either.
+- **Agents get six tools** (read, edit, write, notebooks, shell, web search). Nobody can approve anything during a task yet, so everything else is refused.
+- **Shell commands run in Claude Code's sandbox**, with only package registries on the network and no writing to the project's `.git`. If the sandbox cannot start, the task fails instead of running without it.
+- **Each agent works in its own git worktree in the app's data folder.** Each task has its own branch. Ensemble commits and merges; agents are told not to.
+- **A clash is never merged by guessing.** The project folder stays as it was. Continue brings both versions to the agent, and files that still hold conflict markers are not merged.
+- **Unfinished work is committed to the task's branch** on stop, failure, quit and before the next run, so it can be continued.
+- **Git hooks are off for every commit and merge Ensemble makes.** They are programs, and a checkpoint must not start any.
+- **The user's own unsaved changes are committed only after asking.**
+- **Quitting during a task asks first.** The Mac does not go to sleep while a task runs.
+
+### Known gaps
+
+- No real task has run yet: that needs a signed-in account. Until then it is not proven that the sandbox blocks writes outside the work folder.
+- One agent and one task at a time per project. The approval level has no effect during a task yet (milestone 5).
+- Sign-in needs the browser on the same computer. There is no field for entering a code by hand.
+- The Windows installer and Windows process handling are written but have never run.

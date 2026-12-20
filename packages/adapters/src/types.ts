@@ -1,0 +1,66 @@
+// What every agent CLI looks like to the rest of Ensemble. No Node imports here.
+
+export type AgentEvent =
+  /** externalId is the CLI's own session id, needed to continue later. */
+  | { type: 'started'; externalId: string; model: string | null; cliVersion: string | null }
+  | { type: 'text'; text: string }
+  | { type: 'tool'; id: string; name: string; summary: string }
+  | { type: 'tool_result'; id: string; ok: boolean }
+  | { type: 'denied'; tool: string; reason: string }
+  | { type: 'limit'; state: 'ok' | 'near' | 'reached'; resetsAt: number | null }
+  | ({ type: 'finished' } & RunResult)
+
+export interface RunResult {
+  outcome: 'ok' | 'failed' | 'stopped'
+  /** The agent's closing message, or what went wrong. */
+  message: string
+  inputTokens: number | null
+  outputTokens: number | null
+}
+
+export interface SetupStatus {
+  installed: boolean
+  version: string | null
+  signedIn: boolean
+  /** 'plan' = the user's subscription. 'per_use' = an API key or cloud account that bills per use. */
+  billing: 'plan' | 'per_use' | null
+}
+
+export interface StartOptions {
+  workdir: string
+  prompt: string
+  /** Added to the CLI's own instructions: team, role and rules. */
+  instructions: string
+  /** Paths the agent must not write to, even from a shell command. */
+  protectedPaths: string[]
+  /** Continue this earlier session instead of starting a new one. */
+  resume?: string
+}
+
+export interface AgentRun {
+  /** Every event in order, ending with exactly one 'finished'. */
+  stream(): AsyncIterable<AgentEvent>
+  /** Adds a message while the agent is working. */
+  send(message: string): void
+  stop(): void
+  status(): 'running' | 'finished'
+}
+
+export interface SignIn {
+  /** The provider's own sign-in page, in case the browser did not open by itself. */
+  url: Promise<string | null>
+  /** Resolves when the CLI's sign-in command ends. Check status() afterwards. */
+  done: Promise<void>
+  cancel(): void
+}
+
+export interface AgentAdapter {
+  id: string
+  name: string
+  status(): Promise<SetupStatus>
+  /** Runs the provider's official installer. */
+  install(): Promise<void>
+  /** Runs the CLI's own sign-in command. Ensemble never sees the credentials. */
+  signIn(): Promise<SignIn>
+  start(options: StartOptions): Promise<AgentRun>
+}

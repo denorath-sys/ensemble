@@ -1,22 +1,35 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openDatabase, ProjectStore, UserError } from '@ensemble/core'
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { API_METHODS, type EnsembleApi, type Reply } from '../api'
+import { ClaudeCodeAdapter } from '@ensemble/adapters'
+import { openDatabase, ProjectStore, TaskRunner, UserError } from '@ensemble/core'
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron'
+import { API_METHODS, CHANGED, type EnsembleApi, type Reply } from '../api'
+import { Setups } from './setups'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const devUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
 let window: BrowserWindow | null = null
 
-function createApi(store: ProjectStore): EnsembleApi {
+/** Tells the window to reload something. Bursts are joined into one message. */
+const waiting = new Set<string>()
+function changed(what: string): void {
+  if (waiting.has(what)) return
+  waiting.add(what)
+  setTimeout(() => {
+    waiting.delete(what)
+    if (window && !window.isDestroyed()) window.webContents.send(CHANGED, what)
+  }, 80)
+}
+
+function createApi(store: ProjectStore, runner: TaskRunner, setups: Setups): EnsembleApi {
   return {
     listProjects: async () => store.list(),
     openProject: async (id) => store.open(id),
     createProject: (input) => store.create(input),
     openFolder: (input) => store.openFolder(input),
     updateProject: async (id, change) => store.update(id, change),
-    forgetProject: async (id) => store.forget(id),
+    forgetProject: (id) => runner.forget(id),
     revealProject: async (id) => {
       const problem = await shell.openPath(store.get(id).path)
       if (problem) throw new UserError('The folder could not be opened.')
@@ -29,7 +42,22 @@ function createApi(store: ProjectStore): EnsembleApi {
       const options = { title, message: title, properties: ['openDirectory' as const, 'createDirectory' as const] }
       const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
       return result.canceled ? null : (result.filePaths[0] ?? null)
-    }
+    },
+    getTeam: async (id) => runner.team(id),
+    startTask: async (input) => {
+      await setups.requireReady('claude-code')
+      return runner.startTask(input)
+    },
+    continueTask: async (id) => {
+      await setups.requireReady('claude-code')
+      await runner.continueTask(id)
+    },
+    stopTask: async (id) => runner.stopTask(id),
+    getSetups: (recheck) => setups.list(recheck),
+    installAgent: (id) => setups.install(id),
+    signIn: (id) => setups.signIn(id),
+    reopenSignIn: (id) => setups.reopenSignIn(id),
+    cancelSignIn: async (id) => setups.cancelSignIn(id)
   }
 }
 
@@ -47,6 +75,42 @@ function registerApi(api: EnsembleApi): void {
       }
     })
   }
+}
+
+/** The computer must not fall asleep in the middle of a task. */
+let blocker: number | null = null
+function keepAwake(on: boolean): void {
+  if (on && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension')
+  if (!on && blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null }
+}
+
+/** Asks before quitting during a task, then saves the work before the app ends. */
+function quitSafely(runner: TaskRunner, setups: Setups, close: () => void): void {
+  let state: 'open' | 'closing' | 'closed' = 'open'
+  app.on('before-quit', (event) => {
+    if (state === 'closed') return
+    event.preventDefault()
+    if (state === 'closing') return
+    state = 'closing'
+    void (async () => {
+      if (runner.busy) {
+        const { response } = await dialog.showMessageBox({
+          type: 'question',
+          message: 'An agent is still working. Quit anyway?',
+          detail: 'The work so far is kept. You can continue the task next time.',
+          buttons: ['Quit', 'Keep working'],
+          defaultId: 1,
+          cancelId: 1
+        })
+        if (response === 1) { state = 'open'; return }
+      }
+      setups.cancelAll()
+      await runner.shutdown()
+      close()
+      state = 'closed'
+      app.quit()
+    })()
+  })
 }
 
 function createWindow(): void {
@@ -85,8 +149,17 @@ if (!app.requestSingleInstanceLock()) {
     mkdirSync(dataDir, { recursive: true })
     try {
       const db = openDatabase(join(dataDir, 'ensemble.db'))
-      app.on('will-quit', () => db.close())
-      registerApi(createApi(new ProjectStore(db)))
+      const store = new ProjectStore(db)
+      // Tests can point to a stand-in CLI. Never in the packaged app.
+      const binary = app.isPackaged ? undefined : process.env['ENSEMBLE_CLAUDE_PATH']
+      const adapters = [new ClaudeCodeAdapter(binary)]
+      const setups = new Setups(adapters, () => changed('setup'))
+      const runner = new TaskRunner({
+        db, projects: store, adapters, worktreeRoot: join(dataDir, 'worktrees'),
+        onChange: (projectId) => { changed(projectId); keepAwake(runner.busy) }
+      })
+      registerApi(createApi(store, runner, setups))
+      quitSafely(runner, setups, () => db.close())
     } catch (error) {
       console.error('Database could not be opened', error)
       dialog.showErrorBox('Ensemble could not open its data', `${error instanceof Error ? error.message : error}\n\n${dataDir}`)

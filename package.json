@@ -17,7 +17,7 @@
     "start": "npm run build && npm run start -w @ensemble/desktop",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "test:app": "npm run build && node apps/desktop/e2e/projects.e2e.mjs"
+    "test:app": "npm run build && node apps/desktop/e2e/run.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

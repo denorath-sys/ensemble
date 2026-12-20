@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { access, appendFile, constants, mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, constants, mkdir, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, parse, relative, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { commitAll, git, headCommit, initRepo, repoRoot } from './git'
+import { commitAll, excludeSecrets, headCommit, initRepo, repoRoot, SECRET_PATTERNS } from './git'
 import {
   APPROVAL_LEVELS, UserError,
   type ApprovalLevel, type Checkpoint, type CreateProjectInput, type OpenFolderInput,
@@ -25,8 +25,6 @@ const toCheckpoint = (r: CheckpointRow): Checkpoint => ({
   id: r.id, projectId: r.project_id, commitSha: r.commit_sha, label: r.label, createdAt: r.created_at
 })
 
-/** Files that usually hold secrets. Kept out of history when Ensemble starts it. */
-const SECRET_PATTERNS = ['.env', '.env.*', '!.env.example', '*.pem', '*.key', '*.p12', '*.keystore', 'id_rsa', 'id_ed25519']
 const NEW_PROJECT_IGNORE = ['.DS_Store', 'Thumbs.db', 'node_modules/', ...SECRET_PATTERNS]
 
 export class ProjectStore {
@@ -156,10 +154,10 @@ export class ProjectStore {
     return this.get(id)
   }
 
-  private addCheckpoint(projectId: string, commit: string, label: string): void {
+  addCheckpoint(projectId: string, commit: string, label: string, by?: { taskId: string; agentId: string }): void {
     this.db
-      .prepare('INSERT INTO checkpoints (id, project_id, commit_sha, label, created_at) VALUES (?,?,?,?,?)')
-      .run(randomUUID(), projectId, commit, label, Date.now())
+      .prepare('INSERT INTO checkpoints (id, project_id, commit_sha, label, task_id, agent_id, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(randomUUID(), projectId, commit, label, by?.taskId ?? null, by?.agentId ?? null, Date.now())
   }
 }
 
@@ -204,10 +202,4 @@ async function usableFolder(path: string): Promise<string> {
     throw new UserError('Ensemble is not allowed to write in that folder.')
   }
   return real.length > 1 && real.endsWith(sep) ? dirname(join(real, 'x')) : real
-}
-
-async function excludeSecrets(path: string): Promise<void> {
-  const file = join(path, await git(path, 'rev-parse', '--git-path', 'info/exclude'))
-  await mkdir(dirname(file), { recursive: true })
-  await appendFile(file, `\n# Added by Ensemble: files that usually hold secrets\n${SECRET_PATTERNS.join('\n')}\n`)
 }

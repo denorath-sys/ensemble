@@ -2,7 +2,7 @@
 
 A desktop app that lets one person run several AI coding agents together on one project, using the plans they already pay for.
 
-**Status:** milestone 1 of 7. You can create and open projects. There are no agents yet. See [PLAN.md](PLAN.md).
+**Status:** milestone 2 of 7. You can create projects, connect Claude Code and give it one task at a time. See [PLAN.md](PLAN.md).
 
 ## Run it
 
@@ -20,13 +20,14 @@ The first start downloads Electron.
 | Command | Does |
 |---|---|
 | `npm run dev` | App with live reload |
-| `npm test` | Core tests |
+| `npm test` | Core and adapter tests. They use a stand-in CLI, so no account or plan is needed |
 | `npm run typecheck` | Type check |
 | `npm run test:app` | Builds the app and drives it like a user, with throwaway data. Screenshots go to `e2e-output/` |
 
 ## Layout
 
-- `packages/core`: projects, git, database. Knows nothing about Electron.
+- `packages/core`: projects, tasks, git, database. Knows nothing about Electron.
+- `packages/adapters`: one adapter per agent CLI, behind a common interface.
 - `apps/desktop`: the Electron app.
 
 Choices are explained in [DECISIONS.md](DECISIONS.md), provider rules in [docs/PROVIDER_TERMS.md](docs/PROVIDER_TERMS.md).

@@ -1,0 +1,169 @@
+import type { AgentEvent } from '@ensemble/adapters/types'
+import type { Activity, AgentCard, AgentStatus, ProjectDetail, Task, TaskStatus, Team } from '@ensemble/core/types'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import type { AgentSetup } from '../../api'
+import { api, messageOf, onChange } from './api'
+import { Dialog } from './Dialog'
+import { SetupCard } from './SetupCard'
+
+interface Props {
+  project: ProjectDetail
+  onError: (message: string) => void
+  /** The project has a new checkpoint. */
+  onMerged: (project: ProjectDetail) => void
+  children: ReactNode
+}
+
+const AGENT_STATUS: Record<AgentStatus, string> = {
+  idle: 'Ready', working: 'Working', waiting: 'Waiting for you', stopped: 'Stopped', error: 'Needs attention'
+}
+const TASK_STATUS: Record<TaskStatus, string> = {
+  todo: 'Waiting', in_progress: 'In progress', in_review: 'In review', done: 'Done', blocked: 'Not finished', cancelled: 'Cancelled'
+}
+
+export function TeamPanel({ project, onError, onMerged, children }: Props) {
+  const [team, setTeam] = useState<Team | null>(null)
+  const [setups, setSetups] = useState<AgentSetup[] | null>(null)
+  const [prompt, setPrompt] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  const run = useCallback(async (work: () => Promise<void>) => {
+    try { await work() } catch (e) { onError(messageOf(e)) }
+  }, [onError])
+
+  const loadTeam = useCallback(() => run(async () => setTeam(await api.getTeam(project.id))), [run, project.id])
+  const loadSetups = useCallback((recheck: boolean) => run(async () => setSetups(await api.getSetups(recheck))), [run])
+
+  useEffect(() => {
+    void loadTeam()
+    void loadSetups(true)
+    return onChange((what) => {
+      if (what === project.id) void loadTeam()
+      if (what === 'setup') void loadSetups(false)
+    })
+  }, [loadTeam, loadSetups, project.id])
+
+  // A finished task may have added a checkpoint, which belongs to the project.
+  const doneCount = team?.tasks.filter((t) => t.status === 'done').length
+  const lastDone = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (lastDone.current !== undefined && doneCount !== lastDone.current) {
+      void run(async () => onMerged(await api.openProject(project.id)))
+    }
+    lastDone.current = doneCount
+  }, [doneCount, onMerged, project.id, run])
+
+  if (!team || !setups) return <div className="columns"><section />{children}</div>
+
+  const ready = setups.some((s) => s.installed && s.signedIn)
+  const working = team.tasks.some((t) => t.status === 'in_progress')
+
+  const start = async (saveChanges: boolean) => {
+    setBusy(true)
+    await run(async () => {
+      const result = await api.startTask({ projectId: project.id, prompt, saveChanges })
+      setAsking(result.status === 'needs_save')
+      if (result.status === 'started') setPrompt('')
+    })
+    setBusy(false)
+  }
+  const submit = (event: FormEvent) => { event.preventDefault(); void start(false) }
+
+  return (
+    <div className="columns">
+      <section>
+        <h3>Team</h3>
+        {setups.map((s) => <SetupCard key={s.id} setup={s} onError={onError} />)}
+        {team.agents.map((a) => (
+          <AgentView key={a.id} agent={a} name={setups.find((s) => s.id === a.adapter)?.name ?? a.adapter} />
+        ))}
+        {ready && !project.missing && (
+          <form className="field" onSubmit={submit}>
+            <label htmlFor="task"><strong>Give a task</strong></label>
+            <textarea id="task" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Make a start screen with a Play button" />
+            <div className="row">
+              <button className="primary" disabled={busy || working || !prompt.trim()}>Start task</button>
+              {working && <span className="hint">One task at a time for now.</span>}
+            </div>
+          </form>
+        )}
+      </section>
+
+      <div className="side">
+        <section>
+          <h3>Tasks</h3>
+          {team.tasks.length === 0 && <p className="empty">No tasks yet.</p>}
+          <ul className="tasks">
+            {team.tasks.map((t) => <TaskView key={t.id} task={t} canStart={ready && !working} run={run} />)}
+          </ul>
+        </section>
+        {children}
+      </div>
+
+      {asking && (
+        <Dialog title="Save your own changes first?" confirm="Save and start" busy={busy}
+          onConfirm={() => start(true)} onCancel={() => setAsking(false)}>
+          <p>This folder has changes that are not in a checkpoint yet. The agent can only see saved work.</p>
+          <p>Ensemble saves them as a checkpoint called “Your changes”, then starts the task.</p>
+        </Dialog>
+      )}
+    </div>
+  )
+}
+
+function TaskView({ task, canStart, run }: { task: Task; canStart: boolean; run: (work: () => Promise<void>) => Promise<void> }) {
+  return (
+    <li>
+      <strong>{task.title}</strong>
+      <span className={`status ${task.status === 'in_progress' ? 'working' : task.status === 'blocked' ? 'error-text' : ''}`}>
+        {TASK_STATUS[task.status]}
+      </span>
+      {task.result && <span className="result">{task.result}</span>}
+      {task.status === 'in_progress' && <button onClick={() => run(() => api.stopTask(task.id))}>Stop</button>}
+      {task.canContinue && <button disabled={!canStart} onClick={() => run(() => api.continueTask(task.id))}>Continue</button>}
+    </li>
+  )
+}
+
+function AgentView({ agent, name }: { agent: AgentCard; name: string }) {
+  const list = useRef<HTMLUListElement>(null)
+  const lastId = agent.activity.at(-1)?.id
+  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [lastId])
+
+  return (
+    <article className="agent" aria-label={`${agent.role}, ${name}`}>
+      <div className="between">
+        <strong>{agent.role}</strong>
+        <span className={`status ${agent.status === 'working' ? 'working' : agent.status === 'error' ? 'error-text' : ''}`}>
+          {AGENT_STATUS[agent.status]}
+        </span>
+      </div>
+      {agent.activity.length > 0 && (
+        <ul className="activity" ref={list} tabIndex={0} aria-label="What the agent did">
+          {agent.activity.map((a) => <ActivityLine key={a.id} activity={a} all={agent.activity} />)}
+        </ul>
+      )}
+    </article>
+  )
+}
+
+function ActivityLine({ activity: { event }, all }: { activity: Activity; all: Activity[] }) {
+  switch (event.type) {
+    case 'text': return <li>{event.text}</li>
+    case 'tool': return <li className="step">{event.summary}{failed(event.id, all) && ' (did not work)'}</li>
+    case 'denied': return <li className="warn">Not allowed: {event.tool}</li>
+    case 'limit': return event.state === 'ok' ? null : <li className="warn">{limitText(event)}</li>
+    default: return null // The result is shown on the task.
+  }
+}
+
+const failed = (id: string, all: Activity[]): boolean =>
+  all.some(({ event }) => event.type === 'tool_result' && event.id === id && !event.ok)
+
+const clock = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+function limitText(event: Extract<AgentEvent, { type: 'limit' }>): string {
+  const what = event.state === 'reached' ? 'The plan’s usage limit is reached.' : 'The plan’s usage limit is close.'
+  return event.resetsAt ? `${what} It resets ${clock.format(event.resetsAt * 1000)}.` : what
+}
