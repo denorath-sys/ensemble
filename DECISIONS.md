@@ -125,7 +125,7 @@ Connections checked with real programs: Claude Code 2.1.353, Antigravity 1.6.1, 
 
 - Claude Code as manager and coder, Antigravity as writer, asked in Turkish: the manager asked one question with four options, continued with the answer, put the two parts in order, then tested the finished game's code itself. 106 seconds.
 - Codex on a free ChatGPT account: one small task with a message to a teammate, 26 seconds.
-- Three OpenCode agents on free models: the manager split a one-sentence request and agreed on a data format between the parts. After the app was cut off in the middle and opened again, the unfinished part could be continued.
+- Three OpenCode agents on free models: the manager split a one-sentence request and agreed on a data format between the parts. After the app was cut off in the middle and opened again, the unfinished part could be started again. It was never finished: three times in a row the coder's free model began its answer and then thought for minutes without a word. OpenCode's own records show that the model was the cause, not Ensemble.
 
 ### Known gaps
 
