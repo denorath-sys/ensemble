@@ -1,0 +1,164 @@
+import { DatabaseSync } from 'node:sqlite'
+
+/**
+ * Each entry moves the schema up one version. Never edit an entry that has
+ * shipped: add a new one.
+ */
+export const MIGRATIONS: readonly string[] = [
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    goal TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL UNIQUE,
+    approval_level TEXT NOT NULL CHECK (approval_level IN ('auto','big_decisions','every_step')),
+    created_at INTEGER NOT NULL,
+    opened_at INTEGER NOT NULL
+  ) STRICT;
+
+  -- A team member: one CLI in one role, with its own worktree and branch.
+  CREATE TABLE agents (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    adapter TEXT NOT NULL,            -- 'claude-code', 'codex', 'acp:antigravity-acp', ...
+    model TEXT,
+    role TEXT NOT NULL,
+    is_manager INTEGER NOT NULL DEFAULT 0 CHECK (is_manager IN (0,1)),
+    owned_paths TEXT NOT NULL DEFAULT '[]',   -- JSON array of folders
+    worktree_path TEXT,
+    branch TEXT,
+    status TEXT NOT NULL DEFAULT 'idle'
+      CHECK (status IN ('idle','working','waiting','stopped','error')),
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id, id)
+  ) STRICT;
+  CREATE UNIQUE INDEX one_manager_per_project ON agents(project_id) WHERE is_manager = 1;
+
+  CREATE TABLE tasks (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    parent_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo'
+      CHECK (status IN ('todo','in_progress','in_review','done','blocked','cancelled')),
+    assignee_id TEXT,
+    reviewer_id TEXT,
+    result TEXT,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (project_id, assignee_id) REFERENCES agents(project_id, id),
+    FOREIGN KEY (project_id, reviewer_id) REFERENCES agents(project_id, id)
+  ) STRICT;
+  CREATE INDEX tasks_by_project ON tasks(project_id, status, position);
+
+  -- One run of a CLI. external_id is the CLI's own session id, used to resume.
+  CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+    external_id TEXT,
+    cli_version TEXT,
+    status TEXT NOT NULL DEFAULT 'running'
+      CHECK (status IN ('running','finished','failed','stopped','interrupted')),
+    error TEXT,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER
+  ) STRICT;
+  CREATE INDEX sessions_by_agent ON sessions(agent_id, started_at);
+
+  -- sender_id NULL = the user. recipient_id NULL = the whole team.
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    sender_id TEXT REFERENCES agents(id) ON DELETE CASCADE,
+    recipient_id TEXT REFERENCES agents(id) ON DELETE CASCADE,
+    task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+    body TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX messages_by_project ON messages(project_id, id);
+
+  CREATE TABLE approvals (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('question','decision','tool','paid_call')),
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    options TEXT NOT NULL DEFAULT '[]',   -- JSON array
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending','approved','denied','answered','expired')),
+    answer TEXT,
+    created_at INTEGER NOT NULL,
+    answered_at INTEGER
+  ) STRICT;
+  CREATE INDEX approvals_by_project ON approvals(project_id, status);
+
+  CREATE TABLE checkpoints (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    commit_sha TEXT NOT NULL,
+    label TEXT NOT NULL,
+    task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+    agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX checkpoints_by_project ON checkpoints(project_id, created_at);
+
+  -- Normalised agent output, kept so a card can be rebuilt after a restart.
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    payload TEXT NOT NULL,                -- JSON
+    created_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX events_by_session ON events(session_id, id);
+
+  -- Feeds the usage estimate. used_percent is what the provider reports.
+  CREATE TABLE usage_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    adapter TEXT NOT NULL,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    limit_name TEXT,
+    used_percent REAL,
+    resets_at INTEGER,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    created_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX usage_by_adapter ON usage_samples(adapter, created_at);
+  `
+]
+
+export function openDatabase(file: string): DatabaseSync {
+  const db = new DatabaseSync(file)
+  try {
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;')
+    migrate(db)
+    return db
+  } catch (error) {
+    db.close()
+    throw error
+  }
+}
+
+function migrate(db: DatabaseSync): void {
+  const row = db.prepare('PRAGMA user_version').get() as { user_version: number }
+  if (row.user_version > MIGRATIONS.length) {
+    throw new Error('This data was saved by a newer version of Ensemble. Please update the app.')
+  }
+  for (let v = row.user_version; v < MIGRATIONS.length; v++) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      db.exec(MIGRATIONS[v]!)
+      db.exec(`PRAGMA user_version = ${v + 1}`)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+}

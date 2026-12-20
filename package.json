@@ -1,0 +1,27 @@
+{
+  "name": "ensemble",
+  "private": true,
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @ensemble/desktop",
+    "build": "npm run build -w @ensemble/desktop",
+    "start": "npm run build && npm run start -w @ensemble/desktop",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:app": "npm run build && node apps/desktop/e2e/projects.e2e.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
