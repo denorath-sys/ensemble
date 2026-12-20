@@ -1,0 +1,264 @@
+import { isAbsolute, relative, resolve } from 'node:path'
+import { Cli } from './cli'
+import { list, number, object, oneLine, text, type Json } from './json'
+import { Rpc, RpcError } from './rpc'
+import { CliRun } from './run'
+import { canConfine, confine } from './sandbox'
+import type { AgentAdapter, AgentEvent, AgentRun, SetupStatus, SignIn, StartOptions } from './types'
+
+// The Agent Client Protocol: one way to drive many agents. https://agentclientprotocol.com
+// Checked with Antigravity CLI 1.6.1 (signed out) and OpenCode 2.6.6 (real tasks).
+
+interface Preset {
+  id: string
+  name: string
+  note: string | null
+  cli: ConstructorParameters<typeof Cli>[0]
+  args: string[]
+  env?: Record<string, string>
+  /** Added where Ensemble's own sandbox is not available. */
+  fallbackArgs?: string[]
+  /** The agent has a sandbox of its own for shell commands, switched on by fallbackArgs. */
+  ownSandbox: boolean
+  dataDirs: string[]
+  settings: string[]
+  /** Null when it works without an account. */
+  account: { status: string[]; signIn: string[] } | null
+  /** Picks a model from those offered. Null means none is suitable. */
+  chooseModel?: (offered: string[]) => string | null
+}
+
+export const ANTIGRAVITY: Preset = {
+  id: 'antigravity',
+  name: 'Antigravity',
+  note: 'Google’s agent for Gemini models. On personal plans Google may use your work to improve its products, unless you turn that off in Antigravity’s settings.',
+  cli: {
+    command: 'agy',
+    install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    installWindows: 'irm https://antigravity.google/cli/install.ps1 | iex'
+  },
+  args: ['acp'],
+  fallbackArgs: ['--sandbox'],
+  ownSandbox: true,
+  dataDirs: ['.gemini', '.cache/antigravity'],
+  settings: ['.gemini/config', '.gemini/settings.json', '.gemini/antigravity-cli/settings.json'],
+  account: { status: ['login', '--status'], signIn: ['login'] }
+}
+
+export const OPENCODE: Preset = {
+  id: 'opencode',
+  name: 'OpenCode',
+  note: 'Uses free models, without an account. Your project is sent to the model’s provider, and some of them use it to improve their models.',
+  cli: { command: 'opencode', install: 'curl -fsSL https://opencode.ai/install | bash -s -- --no-modify-path', dirs: ['.opencode/bin'] },
+  args: ['acp'],
+  env: {
+    // A project's own settings could start programs, so they are not loaded.
+    OPENCODE_DISABLE_PROJECT_CONFIG: '1',
+    OPENCODE_DISABLE_AUTOUPDATE: '1',
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { bash: 'ask', external_directory: 'ask' } })
+  },
+  ownSandbox: false,
+  dataDirs: ['.local/share/opencode', '.local/state/opencode', '.cache/opencode'],
+  settings: [],
+  account: null,
+  // Only free models: anything else could bill per use. The first choice states that it keeps and trains on nothing.
+  chooseModel: (offered) => offered.find((m) => /^opencode\/deepseek-.*-free$/.test(m))
+    ?? offered.find((m) => /^opencode\/(big-pickle|.*-free)$/.test(m)) ?? null
+}
+
+export class AcpAdapter implements AgentAdapter {
+  readonly id: string
+  readonly name: string
+  readonly note: string | null
+  private readonly preset: Preset
+  private readonly cli: Cli
+
+  constructor(preset: Preset, binary?: string) {
+    this.preset = preset
+    this.id = preset.id
+    this.name = preset.name
+    this.note = preset.note
+    this.cli = new Cli(preset.cli, binary)
+  }
+
+  async status(): Promise<SetupStatus> {
+    const { account } = this.preset
+    const [version, login] = await Promise.all([this.cli.version(), account ? this.cli.capture(account.status) : null])
+    if (!version) return { installed: false, version: null, signedIn: false, billing: null }
+    if (!account) return { installed: true, version, signedIn: true, billing: 'free' }
+    const signedIn = login?.code === 0
+    return { installed: true, version, signedIn, billing: signedIn ? 'plan' : null }
+  }
+
+  install(): Promise<void> { return this.cli.install() }
+
+  async signIn(): Promise<SignIn> {
+    if (!this.preset.account) throw new Error(`${this.name} needs no account`)
+    return this.cli.signIn(this.preset.account.signIn)
+  }
+
+  async start(options: StartOptions): Promise<AgentRun> {
+    return new AcpRun(this.preset, this.cli.require(), options)
+  }
+}
+
+class AcpRun extends CliRun {
+  private readonly rpc: Rpc
+  private readonly preset: Preset
+  private readonly options: StartOptions
+  private readonly confined: boolean
+  private readonly shown = new Set<string>()
+  private readonly queue: string[] = []
+  private text = ''
+  private lastText = ''
+
+  constructor(preset: Preset, file: string, options: StartOptions) {
+    const confined = canConfine()
+    const args = [...preset.args, ...(confined ? [] : (preset.fallbackArgs ?? []))]
+    const command = confined ? confine(file, args, { ...preset, ...options }) : { file, args }
+    super(preset.name, command.file, command.args, options.workdir, preset.env)
+    this.preset = preset
+    this.options = options
+    this.confined = confined || preset.ownSandbox
+    this.rpc = new Rpc(this.child, {
+      onNotification: (method, params) => { if (method === 'session/update') this.read(object(params.update)) },
+      onRequest: (method, params) => {
+        if (method !== 'session/request_permission') throw new Error('Not supported')
+        return this.answer(params)
+      }
+    })
+    this.begin().catch((error: Error) => this.fail(
+      error instanceof RpcError && error.code === -32000 ? `${preset.name} is not signed in.` : error.message
+    ))
+  }
+
+  send(message: string): void {
+    if (!this.ended) this.queue.push(message)
+  }
+
+  private async begin(): Promise<void> {
+    const { workdir, instructions, prompt, resume } = this.options
+    const hello = await this.rpc.call('initialize', {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: 'ensemble', title: 'Ensemble', version: '0.1.0' }
+    })
+    const place = { cwd: workdir, mcpServers: [] }
+    const opened = resume
+      ? await this.rpc.call('session/resume', { sessionId: resume, ...place })
+      : await this.rpc.call('session/new', place)
+    const sessionId = resume ?? String(opened.sessionId)
+    const model = await this.pickModel(sessionId, opened)
+    this.events.push({ type: 'started', externalId: sessionId, model, cliVersion: text(object(hello.agentInfo).version) })
+
+    // The protocol has no place for instructions, so they go in front of the first message.
+    this.queue.unshift(`${instructions}\n\nYour task:\n${prompt}`)
+    let inputTokens: number | null = null
+    let outputTokens: number | null = null
+    for (let next = this.queue.shift(); next; next = this.queue.shift()) {
+      const turn = await this.rpc.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: next }] })
+      this.flush()
+      const usage = object(turn.usage)
+      inputTokens = number(usage.inputTokens)
+      outputTokens = number(usage.outputTokens)
+      if (turn.stopReason !== 'end_turn') {
+        return this.complete({ outcome: 'failed', message: STOP_REASONS[String(turn.stopReason)] ?? `${this.preset.name} stopped early.`, inputTokens, outputTokens })
+      }
+    }
+    this.complete({ outcome: 'ok', message: this.lastText || 'Done.', inputTokens, outputTokens })
+  }
+
+  private async pickModel(sessionId: string, opened: Json): Promise<string | null> {
+    const option = list(opened.configOptions).find((o) => o.id === 'model')
+    const current = text(option?.currentValue)
+    if (!this.preset.chooseModel) return current
+    const wanted = this.preset.chooseModel(list(option?.options).map((o) => String(o.value)))
+    if (!wanted) throw new Error(`${this.preset.name} offers no free model right now.`)
+    if (wanted !== current) await this.rpc.call('session/set_config_option', { sessionId, configId: 'model', value: wanted })
+    return wanted
+  }
+
+  private read(update: Json): void {
+    if (update.sessionUpdate === 'agent_message_chunk') {
+      const content = object(update.content)
+      if (content.type === 'text') this.text += String(content.text)
+      return
+    }
+    if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return
+    this.flush()
+    for (const event of parseTool(update, this.shown, this.options.workdir)) this.events.push(event)
+  }
+
+  /** Text arrives in small pieces. It is shown once the agent moves on to something else. */
+  private flush(): void {
+    const said = this.text.trim()
+    this.text = ''
+    if (!said) return
+    this.lastText = said
+    this.events.push({ type: 'text', text: said })
+  }
+
+  private answer(params: Json): Json {
+    const call = object(params.toolCall)
+    const options = list(params.options)
+    const allowed = isAllowed(call, this.options.workdir, this.confined)
+    const option = options.find((o) => o.kind === (allowed ? 'allow_once' : 'reject_once'))
+    if (!allowed) this.events.push({ type: 'denied', tool: text(call.title) ?? 'a tool', reason: 'Outside what agents may do' })
+    return { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } }
+  }
+}
+
+const STOP_REASONS: Record<string, string> = {
+  max_tokens: 'The answer became too long.',
+  max_turn_requests: 'The task took too many steps. Try a smaller one.',
+  refusal: 'The model refused this task.',
+  cancelled: 'The agent stopped after something was not allowed.'
+}
+
+const CHANGES = ['edit', 'delete', 'move']
+const KNOWN = [...CHANGES, 'execute', 'read', 'search', 'fetch', 'think']
+
+/** Work inside the folder is fine. Commands need a sandbox around them. Everything else is refused. */
+export function isAllowed(call: Json, workdir: string, sandboxed: boolean): boolean {
+  const kind = String(call.kind)
+  if (!KNOWN.includes(kind)) return false
+  const places = list(call.locations).map((l) => String(l.path))
+  if (!places.every((path) => isInside(path, workdir))) return false
+  if (kind === 'execute') return sandboxed
+  return !CHANGES.includes(kind) || places.length > 0 || sandboxed
+}
+
+function isInside(path: string, workdir: string): boolean {
+  const rest = relative(workdir, resolve(workdir, path))
+  return rest !== '..' && !rest.startsWith('../') && !rest.startsWith('..\\') && !isAbsolute(rest)
+}
+
+/** A call is shown once its details are known: the first message about it is often empty. */
+export function parseTool(update: Json, shown: Set<string>, workdir: string): AgentEvent[] {
+  const id = String(update.toolCallId)
+  const { status } = update
+  const ended = status === 'completed' || status === 'failed'
+  const events: AgentEvent[] = []
+  if (!shown.has(id) && status !== 'pending' && (update.kind || update.title)) {
+    shown.add(id)
+    if (update.kind !== 'think') events.push({ type: 'tool', id, name: text(update.kind) ?? 'other', summary: describe(update, workdir) })
+  }
+  if (ended && shown.has(id)) events.push({ type: 'tool_result', id, ok: status === 'completed' })
+  return events
+}
+
+function describe(update: Json, workdir: string): string {
+  const path = text(list(update.locations)[0]?.path)
+  const file = path ? relative(workdir, path) || 'the folder' : null
+  const title = oneLine(text(update.title) ?? 'a tool')
+  switch (update.kind) {
+    case 'read': return `Reading ${file ?? title}`
+    case 'edit': return `Changing ${file ?? title}`
+    case 'delete': return `Deleting ${file ?? title}`
+    case 'move': return `Moving ${file ?? title}`
+    case 'execute': return `Running ${title}`
+    case 'search': return `Searching: ${title}`
+    case 'fetch': return `Opening ${title}`
+    default: return `Using ${title}`
+  }
+}

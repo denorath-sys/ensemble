@@ -41,7 +41,29 @@ Checked against Claude Code 2.1.353.
 
 ### Known gaps
 
-- No real task has run yet: that needs a signed-in account. Until then it is not proven that the sandbox blocks writes outside the work folder.
-- One agent and one task at a time per project. The approval level has no effect during a task yet (milestone 5).
+- No real task has run yet: that needs a signed-in account. Until then it is not proven that Claude Code's sandbox blocks writes outside the work folder.
+- The approval level has no effect during a task yet (milestone 5).
 - Sign-in needs the browser on the same computer. There is no field for entering a code by hand.
 - The Windows installer and Windows process handling are written but have never run.
+
+## Milestone 3 (2026-12-20)
+
+Checked against codex-cli 0.179.0 and Antigravity CLI 1.6.1 (both signed out), and OpenCode 2.6.6 (real tasks with free models).
+
+- **All sign-ins use the CLI's own command** (`codex login`, `agy login`). Both print the page's address and open the browser without a terminal, like Claude Code.
+- **Codex threads start read-only and get write access per turn.** Starting one with write access adds the folder as trusted to the user's own Codex settings, which would then load a project's own settings.
+- **Codex's sandbox leaves `/tmp` open by default.** We close it, and leave the network off, so it cannot install packages yet.
+- **One ACP adapter with a preset per agent.** Instructions go in front of the first message, because the protocol has no place for them.
+- **ACP agents run inside a sandbox made by Ensemble (macOS `sandbox-exec`).** It covers the whole program, not only its shell commands. Keys and other agents' sign-ins are not readable.
+- **Agents cannot open apps.** A free model started the user's Chrome to check its own page. An app opened through the system also runs outside the sandbox: a test with `open` wrote a file outside the work folder before this rule was added.
+- **On Windows and Linux**, Antigravity uses its own `--sandbox` and OpenCode gets no shell commands.
+- **Ensemble answers permission requests by rule**: inside the work folder yes, anything else no.
+- **OpenCode uses only free models**, so it can never bill. It prefers one whose provider states it keeps no data. The setup card says where the project goes.
+- **Git operations take turns within a project**; the agents themselves work in parallel, at most four at once.
+- **A removed agent stays in the database**, so old tasks keep their history.
+
+### Known gaps
+
+- Antigravity has only been started signed out. Its usage numbers are not shown yet, because their format is only visible after signing in.
+- Claude Code's usage shows as a warning near the limit, not as a bar.
+- ACP agents have full network access, because the sandbox cannot tell the model's traffic from a command's.

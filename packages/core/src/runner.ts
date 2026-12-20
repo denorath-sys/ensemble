@@ -11,14 +11,15 @@ import {
 import type { ProjectStore } from './projects'
 import {
   UserError,
-  type Activity, type AgentCard, type ProjectDetail, type StartTaskInput, type StartTaskResult,
+  type Activity, type AddAgentInput, type AgentCard, type ProjectDetail, type StartTaskInput, type StartTaskResult,
   type Task, type TaskStatus, type Team
 } from './types'
 
-interface AgentRow { id: string; project_id: string; adapter: string; role: string; status: AgentCard['status']; worktree_path: string }
+interface AgentRow { id: string; project_id: string; adapter: string; role: string; status: AgentCard['status']; worktree_path: string; removed_at: number | null }
 interface TaskRow {
   id: string; project_id: string; title: string; description: string; status: TaskStatus
   assignee_id: string; result: string | null; branch: string; created_at: number; external_id: string | null
+  agent_role: string; agent_removed: number | null
 }
 
 interface Options {
@@ -31,14 +32,26 @@ interface Options {
   onChange: (projectId: string) => void
 }
 
+interface Job {
+  projectId: string
+  taskId: string
+  run: AgentRun | null
+  stopped: boolean
+  finished: Promise<void>
+}
+
 const ACTIVITY_LIMIT = 200
+/** More would drain the plans and slow the computer down. */
+const MAX_WORKING = 4
 const INTERRUPTED = 'Ensemble was closed while this was running.'
 
 /** Gives tasks to agents, records what they do, and brings finished work into the project. */
 export class TaskRunner {
   private readonly o: Options
-  /** Projects with a run being prepared, going on, or being merged. */
-  private readonly active = new Map<string, { run: AgentRun | null; stopped: boolean; finished: Promise<void> }>()
+  /** Agents with a run being prepared, going on, or being merged. */
+  private readonly active = new Map<string, Job>()
+  /** The last git operation of each project. They take turns. */
+  private readonly turns = new Map<string, Promise<unknown>>()
   private closing = false
 
   constructor(options: Options) {
@@ -50,7 +63,7 @@ export class TaskRunner {
 
   team(projectId: string): Team {
     const { db } = this.o
-    const agents = db.prepare('SELECT * FROM agents WHERE project_id = ? ORDER BY created_at, rowid').all(projectId) as unknown as AgentRow[]
+    const agents = db.prepare('SELECT * FROM agents WHERE project_id = ? AND removed_at IS NULL ORDER BY created_at, rowid').all(projectId) as unknown as AgentRow[]
     const tasks = db.prepare(`${TASK_QUERY} WHERE t.project_id = ? ORDER BY t.created_at DESC, t.rowid DESC`).all(projectId) as unknown as TaskRow[]
     return {
       agents: agents.map((a) => ({ id: a.id, adapter: a.adapter, role: a.role, status: a.status, activity: this.activity(a.id) })),
@@ -58,21 +71,50 @@ export class TaskRunner {
     }
   }
 
+  addAgent({ projectId, adapter, role }: AddAgentInput): void {
+    const name = role.trim()
+    if (!name) throw new UserError('Give the agent a role, such as Coder.')
+    if (name.length > 40) throw new UserError('Keep the role under 40 characters.')
+    if (!this.o.adapters.some((a) => a.id === adapter)) throw new UserError('Choose an agent first.')
+    this.o.projects.get(projectId)
+    const taken = this.team(projectId).agents.some((a) => a.role.toLowerCase() === name.toLowerCase())
+    if (taken) throw new UserError(`There is already a ${name} in this team.`)
+    const id = randomUUID()
+    this.o.db
+      .prepare('INSERT INTO agents (id, project_id, adapter, role, worktree_path, created_at) VALUES (?,?,?,?,?,?)')
+      .run(id, projectId, adapter, name, join(this.o.worktreeRoot, projectId, id), Date.now())
+    this.o.onChange(projectId)
+  }
+
+  /** Unmerged work stays on its branch in the project. */
+  async removeAgent(agentId: string): Promise<void> {
+    const agent = this.agent(agentId)
+    if (this.active.has(agentId)) throw new UserError('Stop its task first.')
+    const project = this.o.projects.get(agent.project_id)
+    if (!project.missing && existsSync(agent.worktree_path)) {
+      await this.inTurn(project.id, async () => {
+        await this.saveLeftovers(agent.worktree_path)
+        await removeWorktree(project.path, agent.worktree_path)
+      })
+    }
+    this.o.db.prepare('UPDATE agents SET removed_at = ? WHERE id = ?').run(Date.now(), agentId)
+    this.o.onChange(project.id)
+  }
+
+  /** Which program an agent, or the agent of a task, runs on. */
+  adapterOf(target: { agentId: string } | { taskId: string }): string {
+    return this.agent('agentId' in target ? target.agentId : this.task(target.taskId).assignee_id).adapter
+  }
+
   async startTask(input: StartTaskInput): Promise<StartTaskResult> {
     const prompt = input.prompt.trim()
     if (!prompt) throw new UserError('Describe the task first.')
-    const project = this.ready(input.projectId)
+    const agent = this.agent(input.agentId)
+    const project = this.ready(agent)
+    const saved = await this.inTurn(project.id, () => this.saveUserChanges(project, input.saveChanges === true))
+    if (!saved) return { status: 'needs_save' }
+    this.ready(agent) // Something may have started meanwhile.
 
-    if (await hasChanges(project.path)) {
-      if (!input.saveChanges) return { status: 'needs_save' }
-      await excludeSecrets(project.path)
-      // Only secret files may have been left, and those are ignored from now on.
-      if (await hasChanges(project.path)) {
-        this.o.projects.addCheckpoint(project.id, await commitAll(project.path, 'Your changes'), 'Your changes')
-      }
-    }
-
-    const agent = this.ensureAgent(project.id)
     const id = randomUUID()
     const now = Date.now()
     this.o.db
@@ -87,13 +129,13 @@ export class TaskRunner {
   async continueTask(taskId: string): Promise<void> {
     const task = this.task(taskId)
     if (!toTask(task).canContinue) throw new UserError('This task cannot be continued.')
-    const project = this.ready(task.project_id)
     const agent = this.agent(task.assignee_id)
+    const project = this.ready(agent)
     this.launch(project, agent, task, 'Continue the task from where you stopped. Check what is already done first.', task.external_id!)
   }
 
   stopTask(taskId: string): void {
-    const job = this.active.get(this.task(taskId).project_id)
+    const job = [...this.active.values()].find((j) => j.taskId === taskId)
     if (!job) return
     job.stopped = true
     job.run?.stop()
@@ -101,9 +143,9 @@ export class TaskRunner {
 
   /** Takes a project off the list and clears the agents' copies. Unmerged work stays on its branch in the project. */
   async forget(projectId: string): Promise<void> {
-    if (this.active.has(projectId)) throw new UserError('Stop the running task first.')
+    if ([...this.active.values()].some((j) => j.projectId === projectId)) throw new UserError('Stop the running tasks first.')
     const project = this.o.projects.get(projectId)
-    const agents = this.o.db.prepare('SELECT worktree_path FROM agents WHERE project_id = ?').all(projectId) as unknown as AgentRow[]
+    const agents = this.o.db.prepare('SELECT worktree_path FROM agents WHERE project_id = ? AND removed_at IS NULL').all(projectId) as unknown as AgentRow[]
     for (const { worktree_path: worktree } of agents) {
       if (project.missing || !existsSync(worktree)) continue
       await this.saveLeftovers(worktree)
@@ -121,18 +163,37 @@ export class TaskRunner {
     await Promise.all(jobs.map((j) => j.finished))
   }
 
-  private ready(projectId: string): ProjectDetail {
+  private ready(agent: AgentRow): ProjectDetail {
     if (this.closing) throw new UserError('Ensemble is closing.')
-    const project = this.o.projects.get(projectId)
+    if (agent.removed_at !== null) throw new UserError('This agent is no longer in the team.')
+    const project = this.o.projects.get(agent.project_id)
     if (project.missing) throw new UserError('The project folder could not be found.')
-    if (this.active.has(projectId)) throw new UserError('The agent is still working on another task.')
+    if (this.active.has(agent.id)) throw new UserError(`The ${agent.role} is still working on another task.`)
+    if (this.active.size >= MAX_WORKING) throw new UserError(`${MAX_WORKING} agents are already working. Wait until one is done.`)
     return project
   }
 
+  private async saveUserChanges(project: ProjectDetail, allowed: boolean): Promise<boolean> {
+    if (!(await hasChanges(project.path))) return true
+    if (!allowed) return false
+    await excludeSecrets(project.path)
+    // Only secret files may have been left, and those are ignored from now on.
+    if (await hasChanges(project.path)) {
+      this.o.projects.addCheckpoint(project.id, await commitAll(project.path, 'Your changes'), 'Your changes')
+    }
+    return true
+  }
+
+  /** Git cannot do two things in one project at once, so saving, preparing and merging wait for each other. */
+  private inTurn<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+    const mine = (this.turns.get(projectId) ?? Promise.resolve()).then(work)
+    this.turns.set(projectId, mine.catch(() => {}))
+    return mine
+  }
+
   private launch(project: ProjectDetail, agent: AgentRow, task: TaskRow, prompt: string, resume?: string): void {
-    if (this.active.has(project.id)) throw new UserError('The agent is still working on another task.')
-    const job = { run: null as AgentRun | null, stopped: false, finished: Promise.resolve() }
-    this.active.set(project.id, job)
+    const job: Job = { projectId: project.id, taskId: task.id, run: null, stopped: false, finished: Promise.resolve() }
+    this.active.set(agent.id, job)
     this.setTask(task.id, 'in_progress', null)
     this.setAgent(agent.id, 'working')
     this.o.onChange(project.id)
@@ -144,24 +205,26 @@ export class TaskRunner {
         this.setAgent(agent.id, 'error')
       })
       .finally(() => {
-        this.active.delete(project.id)
+        this.active.delete(agent.id)
         this.o.onChange(project.id)
       })
   }
 
   private async execute(
     project: ProjectDetail, agent: AgentRow, task: TaskRow, prompt: string, resume: string | undefined,
-    job: { run: AgentRun | null; stopped: boolean }
+    job: Job
   ): Promise<void> {
     const adapter = this.o.adapters.find((a) => a.id === agent.adapter)
     if (!adapter) throw new UserError('This agent is not available in this version of Ensemble.')
     const worktree = agent.worktree_path
-    await this.saveLeftovers(worktree)
-    await excludeSecrets(project.path)
-    await useWorktree(project.path, worktree, task.branch)
-    // An earlier attempt may have saved unresolved markers on the branch, so look for those too.
-    const clash = (await catchUp(worktree, (await headCommit(project.path))!)) ||
-      ((await hasConflictMarkers(worktree)) && !(await hasConflictMarkers(project.path)))
+    const clash = await this.inTurn(project.id, async () => {
+      await this.saveLeftovers(worktree)
+      await excludeSecrets(project.path)
+      await useWorktree(project.path, worktree, task.branch)
+      // An earlier attempt may have saved unresolved markers on the branch, so look for those too.
+      return (await catchUp(worktree, (await headCommit(project.path))!)) ||
+        ((await hasConflictMarkers(worktree)) && !(await hasConflictMarkers(project.path)))
+    })
     if (clash) prompt += `\n\n${CLASH_PROMPT}`
 
     const sessionId = randomUUID()
@@ -184,6 +247,12 @@ export class TaskRunner {
     this.o.db.prepare('UPDATE sessions SET status = ?, error = ?, ended_at = ? WHERE id = ?')
       .run(sessionStatus, result.outcome === 'ok' ? null : result.message, Date.now(), sessionId)
 
+    await this.inTurn(project.id, () => this.deliver(project, agent, task, result, clash))
+  }
+
+  /** Brings the work into the project, or keeps it on its branch when that is not possible. */
+  private async deliver(project: ProjectDetail, agent: AgentRow, task: TaskRow, result: RunResult, clash: boolean): Promise<void> {
+    const worktree = agent.worktree_path
     if (result.outcome !== 'ok') {
       await this.saveLeftovers(worktree)
       this.setTask(task.id, 'blocked', this.closing ? INTERRUPTED : result.message)
@@ -213,7 +282,7 @@ export class TaskRunner {
     this.setAgent(agent.id, 'idle')
   }
 
-  private async follow(adapterId: string, sessionId: string, projectId: string, job: { run: AgentRun | null; stopped: boolean }, run: AgentRun): Promise<RunResult> {
+  private async follow(adapterId: string, sessionId: string, projectId: string, job: Job, run: AgentRun): Promise<RunResult> {
     job.run = run
     if (job.stopped) run.stop()
     const insert = this.o.db.prepare('INSERT INTO events (session_id, type, payload, created_at) VALUES (?,?,?,?)')
@@ -250,18 +319,10 @@ export class TaskRunner {
     db.prepare("UPDATE agents SET status = 'stopped' WHERE status = 'working'").run()
   }
 
-  private ensureAgent(projectId: string): AgentRow {
-    const first = this.o.db.prepare('SELECT id FROM agents WHERE project_id = ? ORDER BY created_at, rowid').get(projectId) as { id: string } | undefined
-    if (first) return this.agent(first.id)
-    const id = randomUUID()
-    this.o.db
-      .prepare('INSERT INTO agents (id, project_id, adapter, role, worktree_path, created_at) VALUES (?,?,?,?,?,?)')
-      .run(id, projectId, this.o.adapters[0]!.id, 'Coder', join(this.o.worktreeRoot, projectId, id), Date.now())
-    return this.agent(id)
-  }
-
   private agent(id: string): AgentRow {
-    return this.o.db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as unknown as AgentRow
+    const row = this.o.db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as unknown as AgentRow | undefined
+    if (!row) throw new UserError('This agent no longer exists.')
+    return row
   }
 
   private task(id: string): TaskRow {
@@ -295,11 +356,12 @@ const TASK_QUERY = `
   SELECT t.*, (
     SELECT s.external_id FROM sessions s WHERE s.task_id = t.id AND s.external_id IS NOT NULL
     ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1
-  ) AS external_id FROM tasks t`
+  ) AS external_id, a.role AS agent_role, a.removed_at AS agent_removed
+  FROM tasks t JOIN agents a ON a.id = t.assignee_id`
 
 const toTask = (r: TaskRow): Task => ({
-  id: r.id, title: r.title, status: r.status, result: r.result, createdAt: r.created_at,
-  canContinue: r.status === 'blocked' && r.external_id !== null
+  id: r.id, agentId: r.assignee_id, agentRole: r.agent_role, title: r.title, status: r.status, result: r.result, createdAt: r.created_at,
+  canContinue: r.status === 'blocked' && r.external_id !== null && r.agent_removed === null
 })
 
 function titleOf(prompt: string): string {
@@ -313,8 +375,9 @@ function instructionsFor(project: ProjectDetail, role: string): string {
     project.goal ? `The project's goal: ${project.goal}` : '',
     'Rules:',
     '- Work only inside the current folder. It is your own copy of the project; Ensemble brings your finished work into the real one.',
+    '- Do not open apps or browsers on this computer, and do not leave servers running.',
     '- Do not run git commands that change anything. Ensemble saves and merges your work.',
     '- Nobody can answer questions or approve actions while you work. If something is unclear, choose a sensible option and say so at the end.',
-    '- The user does not read code. End with a short, plain summary in the language of their request: what you made, how to try it, and anything that does not work yet.'
+    '- The user does not read code. End with a short summary in plain text, without Markdown, in the language of their request: what you made, how to try it, and anything that does not work yet.'
   ].filter(Boolean).join('\n')
 }

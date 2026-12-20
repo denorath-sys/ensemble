@@ -1,13 +1,10 @@
-import { accessSync, constants } from 'node:fs'
-import { homedir } from 'node:os'
-import { delimiter, join, relative, isAbsolute } from 'node:path'
-import { createInterface } from 'node:readline'
-import { capture, Channel, killTree, spawnCli } from './process'
+import { relative } from 'node:path'
+import { Cli } from './cli'
+import { isObject, number, oneLine, text, type Json } from './json'
+import { CliRun, lines } from './run'
 import type { AgentAdapter, AgentEvent, AgentRun, RunResult, SetupStatus, SignIn, StartOptions } from './types'
 
 // Flags checked against `claude --help` and real output of version 2.1.353. See DECISIONS.md.
-
-const windows = process.platform === 'win32'
 
 /** Only what building a project needs. Leaves out scheduling, plugins and reaching the user's other sessions. */
 const TOOLS = ['Read', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'WebSearch']
@@ -21,78 +18,27 @@ const ALLOWED_HOSTS = [
 export class ClaudeCodeAdapter implements AgentAdapter {
   readonly id = 'claude-code'
   readonly name = 'Claude Code'
-  private readonly override: string | undefined
+  readonly note = null
+  private readonly cli: Cli
 
   /** `binary` replaces the search for the installed CLI. Used by tests. */
   constructor(binary?: string) {
-    this.override = binary
+    this.cli = new Cli({
+      command: 'claude',
+      install: 'curl -fsSL https://claude.ai/install.sh | bash',
+      installWindows: 'irm https://claude.ai/install.ps1 | iex'
+    }, binary)
   }
 
   async status(): Promise<SetupStatus> {
-    const file = this.find()
-    const missing: SetupStatus = { installed: false, version: null, signedIn: false, billing: null }
-    if (!file) return missing
-    const [version, auth] = await Promise.all([
-      capture(file, ['--version'], 15_000),
-      capture(file, ['auth', 'status', '--json'], 15_000)
-    ])
-    if (version.code !== 0) return missing
-    return { installed: true, version: version.stdout.trim().split(' ')[0] ?? null, ...parseAuth(auth.stdout) }
+    const [version, auth] = await Promise.all([this.cli.version(), this.cli.capture(['auth', 'status', '--json'])])
+    if (!version || !auth) return { installed: false, version: null, signedIn: false, billing: null }
+    return { installed: true, version, ...parseAuth(auth.stdout) }
   }
 
-  async install(): Promise<void> {
-    const result = windows
-      ? await capture('powershell.exe', ['-NoProfile', '-Command', 'irm https://claude.ai/install.ps1 | iex'], 600_000)
-      : await capture('/bin/bash', ['-c', 'set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash'], 600_000)
-    if (result.code !== 0 || !this.find()) {
-      throw new Error(`Claude Code installer failed (${result.code}): ${result.stderr.slice(-500)}`)
-    }
-  }
-
-  async signIn(): Promise<SignIn> {
-    const child = spawnCli(this.require(), ['auth', 'login'])
-    let seen = ''
-    let gotUrl: (url: string | null) => void
-    const url = new Promise<string | null>((resolve) => { gotUrl = resolve })
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      seen = (seen + chunk).slice(-8000)
-      const match = /https:\/\/\S+(?=\s)/.exec(seen)
-      if (match) gotUrl(match[0])
-    })
-    child.stderr.resume()
-    const done = new Promise<void>((resolve) => {
-      const end = () => { gotUrl(null); resolve() }
-      child.once('close', end)
-      child.once('error', end)
-    })
-    return { url, done, cancel: () => killTree(child) }
-  }
-
-  async start(options: StartOptions): Promise<AgentRun> {
-    return new ClaudeRun(this.require(), options)
-  }
-
-  private require(): string {
-    const file = this.find()
-    if (!file) throw new Error('Claude Code is not installed')
-    return file
-  }
-
-  /** Apps opened from the Dock get a short PATH, so the usual install places are checked too. */
-  private find(): string | null {
-    if (this.override) return this.override
-    const home = homedir()
-    const dirs = [
-      join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin',
-      ...(process.env.PATH ?? '').split(delimiter)
-    ]
-    for (const dir of dirs) {
-      if (!isAbsolute(dir)) continue
-      const file = join(dir, windows ? 'claude.exe' : 'claude')
-      try { accessSync(file, constants.X_OK); return file } catch { /* keep looking */ }
-    }
-    return null
-  }
+  install(): Promise<void> { return this.cli.install() }
+  async signIn(): Promise<SignIn> { return this.cli.signIn(['auth', 'login']) }
+  async start(options: StartOptions): Promise<AgentRun> { return new ClaudeRun(this.cli.require(), options) }
 }
 
 /** Reads only the two fields needed. The account's email and ids are ignored on purpose. */
@@ -134,38 +80,20 @@ export function buildArgs(o: StartOptions): string[] {
   ]
 }
 
-class ClaudeRun implements AgentRun {
-  private readonly events = new Channel<AgentEvent>()
-  private readonly child
+class ClaudeRun extends CliRun {
   private readonly workdir: string
-  private result: RunResult | null = null
-  private stopping = false
-  private ended = false
-  private stderr = ''
 
   constructor(file: string, options: StartOptions) {
+    super('Claude Code', file, buildArgs(options), options.workdir)
     this.workdir = options.workdir
-    this.child = spawnCli(file, buildArgs(options), { cwd: options.workdir })
-    createInterface({ input: this.child.stdout }).on('line', (line) => this.read(line))
-    this.child.stderr.setEncoding('utf8').on('data', (s: string) => { this.stderr = (this.stderr + s).slice(-4000) })
-    this.child.once('error', (error) => this.finish(error.message))
-    this.child.once('close', (code) => this.finish(this.stderr.trim() || `Claude Code ended unexpectedly (code ${code}).`))
+    lines(this.child.stdout, (line) => this.read(line))
     this.send(options.prompt)
   }
-
-  stream(): AsyncIterable<AgentEvent> { return this.events }
-  status(): 'running' | 'finished' { return this.ended ? 'finished' : 'running' }
 
   send(message: string): void {
     if (this.ended) return
     const line = { type: 'user', message: { role: 'user', content: message }, parent_tool_use_id: null }
     this.child.stdin.write(`${JSON.stringify(line)}\n`)
-  }
-
-  stop(): void {
-    if (this.ended) return
-    this.stopping = true
-    killTree(this.child)
   }
 
   private read(line: string): void {
@@ -179,24 +107,9 @@ class ClaudeRun implements AgentRun {
       if (!parsed.queued) this.child.stdin.end()
     }
   }
-
-  private finish(problem: string): void {
-    if (this.ended) return
-    this.ended = true
-    const none = { inputTokens: null, outputTokens: null }
-    const result: RunResult = this.stopping
-      ? { ...none, ...this.result, outcome: 'stopped', message: 'Stopped.' }
-      : (this.result ?? { ...none, outcome: 'failed', message: problem })
-    this.events.push({ type: 'finished', ...result })
-    this.events.close()
-  }
 }
 
 interface Parsed { events: AgentEvent[]; result?: RunResult; queued?: boolean }
-type Json = Record<string, unknown>
-const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
-const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
-const number = (v: unknown): number | null => (typeof v === 'number' ? v : null)
 
 /** Turns one line of the CLI's output into Ensemble events. Unknown lines are ignored. */
 export function parseMessage(m: unknown, workdir: string): Parsed {
@@ -259,7 +172,7 @@ function describeTool(name: string, input: Json, workdir: string): string {
     case 'Write': return `Writing ${file}`
     case 'Edit':
     case 'NotebookEdit': return `Changing ${file}`
-    case 'Bash': return text(input.description) ?? `Running ${(text(input.command) ?? 'a command').slice(0, 120)}`
+    case 'Bash': return text(input.description) ?? `Running ${oneLine(text(input.command) ?? 'a command')}`
     case 'WebSearch': return `Searching the web for “${text(input.query) ?? ''}”`
     default: return `Using ${name}`
   }

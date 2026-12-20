@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ClaudeCodeAdapter } from '@ensemble/adapters'
+import { createAdapters } from '@ensemble/adapters'
 import { openDatabase, ProjectStore, TaskRunner, UserError } from '@ensemble/core'
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron'
 import { API_METHODS, CHANGED, type EnsembleApi, type Reply } from '../api'
@@ -44,12 +44,17 @@ function createApi(store: ProjectStore, runner: TaskRunner, setups: Setups): Ens
       return result.canceled ? null : (result.filePaths[0] ?? null)
     },
     getTeam: async (id) => runner.team(id),
+    addAgent: async (input) => {
+      await setups.requireReady(input.adapter)
+      runner.addAgent(input)
+    },
+    removeAgent: (id) => runner.removeAgent(id),
     startTask: async (input) => {
-      await setups.requireReady('claude-code')
+      await setups.requireReady(runner.adapterOf(input))
       return runner.startTask(input)
     },
     continueTask: async (id) => {
-      await setups.requireReady('claude-code')
+      await setups.requireReady(runner.adapterOf({ taskId: id }))
       await runner.continueTask(id)
     },
     stopTask: async (id) => runner.stopTask(id),
@@ -150,9 +155,8 @@ if (!app.requestSingleInstanceLock()) {
     try {
       const db = openDatabase(join(dataDir, 'ensemble.db'))
       const store = new ProjectStore(db)
-      // Tests can point to a stand-in CLI. Never in the packaged app.
-      const binary = app.isPackaged ? undefined : process.env['ENSEMBLE_CLAUDE_PATH']
-      const adapters = [new ClaudeCodeAdapter(binary)]
+      // Tests can point to stand-in programs. Never in the packaged app.
+      const adapters = createAdapters(app.isPackaged ? undefined : process.env['ENSEMBLE_FAKE_AGENTS'])
       const setups = new Setups(adapters, () => changed('setup'))
       const runner = new TaskRunner({
         db, projects: store, adapters, worktreeRoot: join(dataDir, 'worktrees'),

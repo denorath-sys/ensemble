@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { ClaudeCodeAdapter } from '@ensemble/adapters'
+import { createAdapters } from '@ensemble/adapters'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openDatabase, ProjectStore, TaskRunner, type ProjectDetail } from '../src'
 
-// The real adapter with a stand-in for the CLI, so the whole path is covered without using a plan.
-const adapters = [new ClaudeCodeAdapter(fileURLToPath(new URL('../../adapters/test/fake-claude.mjs', import.meta.url)))]
+// The real adapters with stand-ins for the CLIs, so the whole path is covered without using a plan.
+const adapters = createAdapters(fileURLToPath(new URL('../../adapters/test', import.meta.url)))
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 
 let dir: string
@@ -18,7 +18,8 @@ let projects: ProjectStore
 let runner: TaskRunner
 let project: ProjectDetail
 const newRunner = () => new TaskRunner({ db, projects, adapters, worktreeRoot: join(dir, 'worktrees'), onChange: () => {} })
-const start = (prompt: string, saveChanges = false) => runner.startTask({ projectId: project.id, prompt, saveChanges })
+const agentId = (role = 'Coder') => runner.team(project.id).agents.find((a) => a.role === role)!.id
+const start = (prompt: string, saveChanges = false, role?: string) => runner.startTask({ agentId: agentId(role), prompt, saveChanges })
 const task = () => runner.team(project.id).tasks[0]!
 const idle = () => vi.waitFor(() => expect(runner.busy).toBe(false), { timeout: 8000, interval: 20 })
 const untilTool = () => vi.waitFor(() =>
@@ -30,6 +31,7 @@ beforeEach(async () => {
   projects = new ProjectStore(db)
   runner = newRunner()
   project = await projects.create({ name: 'Game', goal: 'Fun', parentDir: dir, approvalLevel: 'auto' })
+  runner.addAgent({ projectId: project.id, adapter: 'claude-code', role: 'Coder' })
 })
 afterEach(async () => {
   await runner.shutdown()
@@ -70,7 +72,7 @@ it('asks before saving the user’s own changes, and leaves secrets out', async 
   expect(git(project.path, 'ls-files')).toBe('README.md\nindex.html\nmine.txt')
 })
 
-it('allows one task at a time', async () => {
+it('allows one task at a time for each agent', async () => {
   await start('Make a page')
   await expect(start('Another')).rejects.toThrow(/still working/)
 })
@@ -155,4 +157,57 @@ it('forgets a project, clears the copy and keeps the folder', async () => {
   expect(existsSync(join(dir, 'worktrees', project.id))).toBe(false)
   expect(git(project.path, 'worktree', 'list').split('\n')).toHaveLength(1)
   expect(existsSync(join(project.path, 'index.html'))).toBe(true)
+})
+
+it('lets three agents from different providers work at once, and merges all of it', async () => {
+  process.env.FAKE_CLAUDE_HOME = dir
+  process.env.FAKE_WORK_MS = '600'
+  runner.addAgent({ projectId: project.id, adapter: 'codex', role: 'Tester' })
+  runner.addAgent({ projectId: project.id, adapter: 'opencode', role: 'Writer' })
+  await Promise.all([start('One'), start('Two', false, 'Tester'), start('Three', false, 'Writer')])
+  await vi.waitFor(() => expect(runner.team(project.id).agents.map((a) => a.status)).toEqual(['working', 'working', 'working']))
+  await idle()
+  delete process.env.FAKE_WORK_MS
+  expect(runner.team(project.id).tasks.map((t) => [t.title, t.agentRole, t.status]).sort()).toEqual([
+    ['One', 'Coder', 'done'], ['Three', 'Writer', 'done'], ['Two', 'Tester', 'done']
+  ])
+  expect(git(project.path, 'ls-files').split('\n')).toEqual(expect.arrayContaining(['index.html', 'codex.txt', 'opencode.txt']))
+  expect(projects.get(project.id).checkpoints).toHaveLength(4)
+  expect(git(project.path, 'status', '--porcelain')).toBe('')
+})
+
+it('stops only the chosen task', async () => {
+  runner.addAgent({ projectId: project.id, adapter: 'claude-code', role: 'Second' })
+  await start('SLOW')
+  await untilTool()
+  await start('Make a page', false, 'Second')
+  runner.stopTask(runner.team(project.id).tasks.find((t) => t.title === 'SLOW')!.id)
+  await idle()
+  expect(runner.team(project.id).tasks.map((t) => t.status)).toEqual(['done', 'blocked'])
+})
+
+it('checks roles, and limits how many work at once', async () => {
+  const add = (role: string, adapter = 'claude-code') => () => runner.addAgent({ projectId: project.id, adapter, role })
+  expect(add(' ')).toThrow(/role/)
+  expect(add('coder')).toThrow(/already/)
+  expect(add('X', 'nope')).toThrow(/Choose/)
+  for (const role of ['A', 'B', 'C', 'D']) add(role)()
+  for (const role of ['A', 'B', 'C', 'D']) await start('SLOW', false, role)
+  await expect(start('One more')).rejects.toThrow(/4 agents/)
+})
+
+it('removes an agent but keeps its tasks and unfinished work', async () => {
+  await start('SLOW')
+  await untilTool()
+  await expect(runner.removeAgent(agentId())).rejects.toThrow(/Stop/)
+  runner.stopTask(task().id)
+  await idle()
+  const id = agentId()
+  await runner.removeAgent(id)
+  expect(runner.team(project.id).agents).toEqual([])
+  expect(task()).toMatchObject({ agentRole: 'Coder', status: 'blocked', canContinue: false })
+  expect(git(project.path, 'worktree', 'list').split('\n')).toHaveLength(1)
+  expect(git(project.path, 'branch', '--list', 'ensemble/*')).not.toBe('')
+  await expect(runner.startTask({ agentId: id, prompt: 'x' })).rejects.toThrow(/no longer/)
+  runner.addAgent({ projectId: project.id, adapter: 'codex', role: 'Coder' })
 })

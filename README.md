@@ -2,7 +2,7 @@
 
 A desktop app that lets one person run several AI coding agents together on one project, using the plans they already pay for.
 
-**Status:** milestone 2 of 7. You can create projects, connect Claude Code and give it one task at a time. See [PLAN.md](PLAN.md).
+**Status:** milestone 3 of 7. You can create projects, connect Claude Code, Codex, Antigravity and OpenCode, put them in a team, and give each one tasks to work on at the same time. See [PLAN.md](PLAN.md).
 
 ## Run it
 

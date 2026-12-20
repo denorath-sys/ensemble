@@ -3,6 +3,7 @@ import type { Activity, AgentCard, AgentStatus, ProjectDetail, Task, TaskStatus,
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { AgentSetup } from '../../api'
 import { api, messageOf, onChange } from './api'
+import { AddAgent } from './AddAgent'
 import { Dialog } from './Dialog'
 import { SetupCard } from './SetupCard'
 
@@ -25,6 +26,8 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
   const [team, setTeam] = useState<Team | null>(null)
   const [setups, setSetups] = useState<AgentSetup[] | null>(null)
   const [prompt, setPrompt] = useState('')
+  const [chosen, setChosen] = useState('')
+  const [removing, setRemoving] = useState<AgentCard | null>(null)
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -50,22 +53,35 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
   useEffect(() => {
     if (lastDone.current !== undefined && doneCount !== lastDone.current) {
       void run(async () => onMerged(await api.openProject(project.id)))
+      void loadSetups(true) // Shows how much of the plan the task used.
     }
     lastDone.current = doneCount
-  }, [doneCount, onMerged, project.id, run])
+  }, [doneCount, loadSetups, onMerged, project.id, run])
 
   if (!team || !setups) return <div className="columns"><section />{children}</div>
 
-  const ready = setups.some((s) => s.installed && s.signedIn)
-  const working = team.tasks.some((t) => t.status === 'in_progress')
+  const isReady = (adapter: string) => setups.some((s) => s.id === adapter && s.installed && s.signedIn)
+  const nameOf = (adapter: string) => setups.find((s) => s.id === adapter)?.name ?? adapter
+  const connected = setups.filter((s) => isReady(s.id) && !s.busy)
+  const others = setups.filter((s) => !connected.includes(s))
+  // The chosen agent, or the first one that is free.
+  const agent = team.agents.find((a) => a.id === chosen) ?? team.agents.find((a) => a.status !== 'working') ?? team.agents[0]
+  const canWork = (a: AgentCard | undefined) => a !== undefined && a.status !== 'working' && isReady(a.adapter)
 
   const start = async (saveChanges: boolean) => {
+    if (!agent) return
     setBusy(true)
     await run(async () => {
-      const result = await api.startTask({ projectId: project.id, prompt, saveChanges })
+      const result = await api.startTask({ agentId: agent.id, prompt, saveChanges })
       setAsking(result.status === 'needs_save')
-      if (result.status === 'started') setPrompt('')
+      if (result.status === 'started') { setPrompt(''); setChosen('') }
     })
+    setBusy(false)
+  }
+  const remove = async () => {
+    setBusy(true)
+    await run(() => api.removeAgent(removing!.id))
+    setRemoving(null)
     setBusy(false)
   }
   const submit = (event: FormEvent) => { event.preventDefault(); void start(false) }
@@ -74,21 +90,36 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
     <div className="columns">
       <section>
         <h3>Team</h3>
-        {setups.map((s) => <SetupCard key={s.id} setup={s} onError={onError} />)}
+        {team.agents.length === 0 && <p className="empty">Nobody in the team yet.</p>}
         {team.agents.map((a) => (
-          <AgentView key={a.id} agent={a} name={setups.find((s) => s.id === a.adapter)?.name ?? a.adapter} />
+          <AgentView key={a.id} agent={a} name={nameOf(a.adapter)} onRemove={() => setRemoving(a)} />
         ))}
-        {ready && !project.missing && (
+        {agent && !project.missing && (
           <form className="field" onSubmit={submit}>
             <label htmlFor="task"><strong>Give a task</strong></label>
+            {team.agents.length > 1 && (
+              <div className="row">
+                <label htmlFor="who">To</label>
+                <select id="who" value={agent.id} onChange={(e) => setChosen(e.target.value)}>
+                  {team.agents.map((a) => <option key={a.id} value={a.id}>{a.role} ({nameOf(a.adapter)})</option>)}
+                </select>
+              </div>
+            )}
             <textarea id="task" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
               placeholder="Make a start screen with a Play button" />
             <div className="row">
-              <button className="primary" disabled={busy || working || !prompt.trim()}>Start task</button>
-              {working && <span className="hint">One task at a time for now.</span>}
+              <button className="primary" disabled={busy || !canWork(agent) || !prompt.trim()}>Start task</button>
+              {agent.status === 'working' && <span className="hint">The {agent.role} is busy. Others can still start.</span>}
+              {!isReady(agent.adapter) && <span className="hint">Connect {nameOf(agent.adapter)} below first.</span>}
             </div>
           </form>
         )}
+        {connected.length > 0 && <AddAgent projectId={project.id} choices={connected} taken={team.agents.map((a) => a.role)} run={run} />}
+
+        {connected.length > 0 && <h3>Connected</h3>}
+        {connected.map((s) => <SetupCard key={s.id} setup={s} onError={onError} />)}
+        {others.length > 0 && <h3>Connect an agent</h3>}
+        {others.map((s) => <SetupCard key={s.id} setup={s} onError={onError} />)}
       </section>
 
       <div className="side">
@@ -96,11 +127,17 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
           <h3>Tasks</h3>
           {team.tasks.length === 0 && <p className="empty">No tasks yet.</p>}
           <ul className="tasks">
-            {team.tasks.map((t) => <TaskView key={t.id} task={t} canStart={ready && !working} run={run} />)}
+            {team.tasks.map((t) => <TaskView key={t.id} task={t} canStart={canWork(team.agents.find((a) => a.id === t.agentId))} run={run} />)}
           </ul>
         </section>
         {children}
       </div>
+
+      {removing && (
+        <Dialog title={`Remove the ${removing.role}?`} confirm="Remove" busy={busy} onConfirm={remove} onCancel={() => setRemoving(null)}>
+          <p>Finished work stays in the project. Its unfinished tasks can no longer be continued.</p>
+        </Dialog>
+      )}
 
       {asking && (
         <Dialog title="Save your own changes first?" confirm="Save and start" busy={busy}
@@ -117,6 +154,7 @@ function TaskView({ task, canStart, run }: { task: Task; canStart: boolean; run:
   return (
     <li>
       <strong>{task.title}</strong>
+      <span className="hint">{task.agentRole}</span>
       <span className={`status ${task.status === 'in_progress' ? 'working' : task.status === 'blocked' ? 'error-text' : ''}`}>
         {TASK_STATUS[task.status]}
       </span>
@@ -127,7 +165,7 @@ function TaskView({ task, canStart, run }: { task: Task; canStart: boolean; run:
   )
 }
 
-function AgentView({ agent, name }: { agent: AgentCard; name: string }) {
+function AgentView({ agent, name, onRemove }: { agent: AgentCard; name: string; onRemove: () => void }) {
   const list = useRef<HTMLUListElement>(null)
   const lastId = agent.activity.at(-1)?.id
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [lastId])
@@ -135,7 +173,7 @@ function AgentView({ agent, name }: { agent: AgentCard; name: string }) {
   return (
     <article className="agent" aria-label={`${agent.role}, ${name}`}>
       <div className="between">
-        <strong>{agent.role}</strong>
+        <span><strong>{agent.role}</strong> <span className="hint">{name}</span></span>
         <span className={`status ${agent.status === 'working' ? 'working' : agent.status === 'error' ? 'error-text' : ''}`}>
           {AGENT_STATUS[agent.status]}
         </span>
@@ -145,6 +183,7 @@ function AgentView({ agent, name }: { agent: AgentCard; name: string }) {
           {agent.activity.map((a) => <ActivityLine key={a.id} activity={a} all={agent.activity} />)}
         </ul>
       )}
+      {agent.status !== 'working' && <div className="row actions"><button className="quiet" onClick={onRemove}>Remove from team</button></div>}
     </article>
   )
 }

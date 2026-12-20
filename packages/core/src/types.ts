@@ -67,8 +67,17 @@ export interface AgentCard {
   activity: Activity[]
 }
 
+export interface AddAgentInput {
+  projectId: string
+  adapter: string
+  role: string
+}
+
 export interface Task {
   id: string
+  agentId: string
+  /** The role of the agent that has the task. */
+  agentRole: string
   title: string
   status: TaskStatus
   /** The agent's closing message, or why the task stopped. */
@@ -84,7 +93,7 @@ export interface Team {
 }
 
 export interface StartTaskInput {
-  projectId: string
+  agentId: string
   prompt: string
   /** Set once the user agreed to save their own changes as a checkpoint first. */
   saveChanges?: boolean

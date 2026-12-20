@@ -14,7 +14,7 @@ export class Setups {
     this.onChange = onChange
     this.items = new Map(adapters.map((adapter) => [adapter.id, {
       adapter, checked: false, signIn: null,
-      setup: { ...NOT_INSTALLED, id: adapter.id, name: adapter.name, busy: null, problem: null }
+      setup: { ...NOT_INSTALLED, id: adapter.id, name: adapter.name, note: adapter.note, usage: [], busy: null, problem: null }
     }]))
   }
 
@@ -95,6 +95,19 @@ export class Setups {
     })
     item.checked = true
     item.setup = { ...item.setup, ...status }
+    if (status.signedIn) void this.readUsage(id)
+    else item.setup.usage = []
+  }
+
+  /** Takes a moment, so nothing waits for it. The screen is told when it is there. */
+  private async readUsage(id: string): Promise<void> {
+    const { adapter, setup } = this.item(id)
+    if (!adapter.usage) return
+    const usage = await adapter.usage().catch((error) => {
+      console.error('Usage could not be read', error)
+      return []
+    })
+    if (JSON.stringify(usage) !== JSON.stringify(setup.usage)) this.update(id, { usage })
   }
 
   private update(id: string, change: Partial<AgentSetup>): void {

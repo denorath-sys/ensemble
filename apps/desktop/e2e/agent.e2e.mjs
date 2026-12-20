@@ -22,6 +22,12 @@ await appTest('agent', async ({ launch, shot, chooseFolder, work, dataDir }) => 
   const path = join(work, 'Harbour')
 
   // Connect. No task can be given before that.
+  const addAgent = async (name, role) => {
+    await page.getByLabel('Agent', { exact: true }).selectOption({ label: name })
+    await page.getByLabel('Role').fill(role)
+    await button('Add to team').click()
+    await page.getByRole('article', { name: `${role}, ${name}` }).waitFor()
+  }
   await button('Connect Claude Code').waitFor()
   assert.equal(await page.getByLabel('Give a task').count(), 0)
   await app.evaluate(({ shell }) => { shell.openExternal = async (url) => { globalThis.opened = url } })
@@ -29,7 +35,8 @@ await appTest('agent', async ({ launch, shot, chooseFolder, work, dataDir }) => 
   await button('Open the page again').click()
   await shot('agent-1-connecting')
   assert.match(await app.evaluate(() => globalThis.opened), /^https:\/\/claude\.ai\//)
-  await page.getByText('✓ Connected').waitFor()
+  await page.getByRole('article', { name: 'Claude Code setup' }).getByText('✓ Connected').waitFor()
+  await addAgent('Claude Code', 'Coder')
 
   // A task runs, shows its steps, and ends as a checkpoint.
   await giveTask('Make a page')
@@ -76,4 +83,24 @@ await appTest('agent', async ({ launch, shot, chooseFolder, work, dataDir }) => 
   await button('Continue').first().click()
   await page.locator('.timeline').getByText('SLOW again').waitFor()
   assert.equal(readFileSync(join(path, 'index.html'), 'utf8'), 'resumed after half')
+
+  // Three agents from three providers at once.
+  await button('Connect Codex').click()
+  await page.getByText('40% used').waitFor()
+  await addAgent('Codex', 'Tester')
+  await addAgent('OpenCode', 'Writer')
+  for (const [who, what] of [['Coder', 'Page again'], ['Tester', 'Check it'], ['Writer', 'Write about it']]) {
+    await page.getByLabel('To', { exact: true }).selectOption({ label: `${who} (${{ Coder: 'Claude Code', Tester: 'Codex', Writer: 'OpenCode' }[who]})` })
+    await giveTask(what)
+    await page.locator('.tasks').getByText(what).waitFor()
+  }
+  await shot('agent-5-three')
+  for (const what of ['Check it', 'Write about it']) await page.locator('.timeline').getByText(what).waitFor()
+  assert.ok(existsSync(join(path, 'codex.txt')) && existsSync(join(path, 'opencode.txt')))
+  await page.setViewportSize({ width: 1180, height: 1500 })
+  await shot('agent-6-team')
+
+  await page.getByRole('article', { name: 'Writer, OpenCode' }).getByRole('button', { name: 'Remove from team' }).click()
+  await button('Remove').click()
+  await page.getByRole('article', { name: 'Writer, OpenCode' }).waitFor({ state: 'detached' })
 })

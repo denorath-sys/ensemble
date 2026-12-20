@@ -132,7 +132,9 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX usage_by_adapter ON usage_samples(adapter, created_at);
   `,
   // Milestone 2: the branch that holds a task's work until it is merged.
-  'ALTER TABLE tasks ADD COLUMN branch TEXT;'
+  'ALTER TABLE tasks ADD COLUMN branch TEXT;',
+  // Milestone 3: a removed agent stays in the history of its tasks.
+  'ALTER TABLE agents ADD COLUMN removed_at INTEGER;'
 ]
 
 export function openDatabase(file: string): DatabaseSync {

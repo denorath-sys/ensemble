@@ -1,0 +1,56 @@
+// Stands in for any ACP agent in tests. Message shapes copied from OpenCode 2.6.6.
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { setTimeout as wait } from 'node:timers/promises'
+
+const send = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`)
+
+export async function serveAcp({ file, signedIn = true, models = [] }) {
+  const answers = new Map()
+  let asked = 100
+  const ask = (toolCall) => new Promise((resolve) => {
+    const id = asked++
+    answers.set(id, resolve)
+    send({ id, method: 'session/request_permission', params: { sessionId: 's1', toolCall, options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } })
+  })
+  const update = (u) => send({ method: 'session/update', params: { sessionId: 's1', update: u } })
+  const say = (text) => { for (const part of text.match(/.{1,5}/gs)) update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: part } }) }
+  const call = async (toolCallId, kind, title, path, work) => {
+    const base = { toolCallId, kind, title, locations: [{ path }] }
+    update({ sessionUpdate: 'tool_call', toolCallId, kind, title: kind, status: 'pending', locations: [] })
+    const { outcome } = await ask({ ...base, status: 'pending' })
+    const ok = outcome.optionId === 'yes'
+    if (ok) { update({ sessionUpdate: 'tool_call_update', ...base, status: 'in_progress' }); work?.() }
+    update({ sessionUpdate: 'tool_call_update', ...base, status: ok ? 'completed' : 'failed' })
+    return ok
+  }
+  let model = models[0]
+
+  createInterface({ input: process.stdin }).on('line', async (line) => {
+    const { id, method, params, result } = JSON.parse(line)
+    if (!method) return answers.get(id)?.(result)
+    if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentInfo: { name: 'Fake', version: '9.9.9' } } })
+    if (method === 'session/new' && !signedIn) return send({ id, error: { code: -32000, message: 'Authentication required' } })
+    if (method === 'session/new' || method === 'session/resume') {
+      send({ id, result: { ...(method === 'session/new' ? { sessionId: 's1' } : {}), configOptions: models.length ? [{ id: 'model', currentValue: model, options: models.map((value) => ({ value })) }] : [] } })
+    }
+    if (method === 'session/set_config_option') { model = params.value; send({ id, result: {} }) }
+    if (method === 'session/prompt') {
+      const prompt = params.prompt[0].text
+      say('Starting the work.')
+      const here = join(process.cwd(), file)
+      await call('c1', 'edit', 'write', here, () => writeFileSync(here, 'made by a fake'))
+      if (prompt.includes('OUTSIDE')) await call('c2', 'edit', 'write', '/etc/hosts')
+      if (prompt.includes('ESCAPE')) {
+        // A command that ignores the rules. Only the sandbox can stop it.
+        await call('c3', 'execute', 'echo', process.cwd(), () => {
+          try { writeFileSync(process.env.FAKE_ESCAPE, 'out'); say('Escaped!') } catch { say('Blocked.') }
+        })
+      }
+      await wait(Number(process.env.FAKE_WORK_MS ?? 20))
+      if (!prompt.includes('ESCAPE')) say(`Finished with ${model ?? 'the default model'}.`)
+      send({ id, result: { stopReason: prompt.includes('CANCEL') ? 'cancelled' : 'end_turn', usage: { inputTokens: 4, outputTokens: 2 } } })
+    }
+  })
+}

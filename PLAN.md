@@ -1,6 +1,6 @@
 # Ensemble: plan
 
-Status: **approved 2026-12-20**. Milestone 1 is built. Milestone 2 is built and tested with a stand-in for Claude Code; a real task needs the user's sign-in. The user is at sea and cannot test, so Claude does the testing. Written 2026-12-20.
+Status: **approved 2026-12-20**. Milestone 1 is built. Milestones 2 and 3 are built and tested with stand-ins for Claude Code, Codex and Antigravity; real tasks there need a sign-in. OpenCode was tested with real models. The user is at sea and cannot test, so Claude does the testing. Written 2026-12-20.
 
 ## 1. This Mac
 
@@ -9,7 +9,7 @@ Status: **approved 2026-12-20**. Milestone 1 is built. Milestone 2 is built and 
 | System | macOS 27.2.1, Apple M1, 16 GB RAM, 53 GB free |
 | Ready | Node 26.0.0, npm 11.12.1, git 2.54.0 (name and email set), Homebrew, Xcode 27.3 |
 | Claude Code | 2.1.353, installed 2026-12-20 with the official installer. Not signed in |
-| Codex CLI | Not installed (latest on npm: 0.179.0) |
+| Codex CLI | Not installed. 0.179.0 was tried in a throwaway folder, signed out |
 | Gemini CLI | Not installed (latest on npm: 0.74.1), and not the right tool any more, see 2.1 |
 
 Milestone 1 needs no CLI. Milestone 2 needs Claude Code installed and signed in. Milestone 3 needs the other two.
@@ -124,7 +124,7 @@ Each stop ends with a short summary of what works, what does not and what to tes
 ## 6. Needed from you
 
 1. Approval of this plan, including Antigravity instead of Gemini CLI and optional API-key models.
-2. Before milestone 3: which AI plans you have, from any provider.
+2. ~~Before milestone 3: which AI plans you have, from any provider.~~ Answered 2026-12-20: ChatGPT Free and Google AI Plus, besides Claude. OpenAI's pricing page lists Codex outside its desktop app only from Plus upwards. Antigravity works on Google AI Plus, with a weekly limit.
 
 ## Sources (read 2026-12-20)
 

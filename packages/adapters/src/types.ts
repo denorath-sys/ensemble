@@ -22,8 +22,15 @@ export interface SetupStatus {
   installed: boolean
   version: string | null
   signedIn: boolean
-  /** 'plan' = the user's subscription. 'per_use' = an API key or cloud account that bills per use. */
-  billing: 'plan' | 'per_use' | null
+  /** 'plan' = the user's account with the provider. 'per_use' = an API key or cloud account that bills per use. */
+  billing: 'plan' | 'per_use' | 'free' | null
+}
+
+export interface UsageLimit {
+  name: string
+  usedPercent: number
+  /** Seconds since 1970. */
+  resetsAt: number | null
 }
 
 export interface StartOptions {
@@ -57,10 +64,14 @@ export interface SignIn {
 export interface AgentAdapter {
   id: string
   name: string
+  /** Something the user should know before using it, such as what happens to their data. */
+  note: string | null
   status(): Promise<SetupStatus>
   /** Runs the provider's official installer. */
   install(): Promise<void>
   /** Runs the CLI's own sign-in command. Ensemble never sees the credentials. */
   signIn(): Promise<SignIn>
   start(options: StartOptions): Promise<AgentRun>
+  /** How much of the plan is used, where the CLI reports it. */
+  usage?(): Promise<UsageLimit[]>
 }

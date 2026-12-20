@@ -1,12 +1,14 @@
-import type { SetupStatus } from '@ensemble/adapters/types'
+import type { SetupStatus, UsageLimit } from '@ensemble/adapters/types'
 import type {
-  ApprovalLevel, CreateProjectInput, OpenFolderInput, OpenFolderResult, ProjectDetail, ProjectSummary,
+  AddAgentInput, ApprovalLevel, CreateProjectInput, OpenFolderInput, OpenFolderResult, ProjectDetail, ProjectSummary,
   StartTaskInput, StartTaskResult, Team
 } from '@ensemble/core/types'
 
 export interface AgentSetup extends SetupStatus {
   id: string
   name: string
+  note: string | null
+  usage: UsageLimit[]
   /** Work going on in the background for this agent. */
   busy: 'installing' | 'signing_in' | null
   problem: string | null
@@ -24,6 +26,8 @@ export interface EnsembleApi {
   defaultParentDir(): Promise<string>
   chooseFolder(title: string): Promise<string | null>
   getTeam(projectId: string): Promise<Team>
+  addAgent(input: AddAgentInput): Promise<void>
+  removeAgent(agentId: string): Promise<void>
   startTask(input: StartTaskInput): Promise<StartTaskResult>
   continueTask(taskId: string): Promise<void>
   stopTask(taskId: string): Promise<void>
@@ -37,7 +41,7 @@ export interface EnsembleApi {
 export const API_METHODS = [
   'listProjects', 'openProject', 'createProject', 'openFolder', 'updateProject',
   'forgetProject', 'revealProject', 'defaultParentDir', 'chooseFolder',
-  'getTeam', 'startTask', 'continueTask', 'stopTask',
+  'getTeam', 'addAgent', 'removeAgent', 'startTask', 'continueTask', 'stopTask',
   'getSetups', 'installAgent', 'signIn', 'reopenSignIn', 'cancelSignIn'
 ] as const satisfies readonly (keyof EnsembleApi)[]
 
