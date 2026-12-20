@@ -24,7 +24,7 @@ export abstract class CliRun implements AgentRun {
     this.child.once('close', (code) => this.finish(this.stderr.trim() || `${name} ended unexpectedly (code ${code}).`))
   }
 
-  abstract send(message: string): void
+  abstract send(message: string): Promise<boolean>
   stream(): AsyncIterable<AgentEvent> { return this.events }
   status(): 'running' | 'finished' { return this.ended ? 'finished' : 'running' }
 

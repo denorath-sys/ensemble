@@ -134,7 +134,9 @@ export const MIGRATIONS: readonly string[] = [
   // Milestone 2: the branch that holds a task's work until it is merged.
   'ALTER TABLE tasks ADD COLUMN branch TEXT;',
   // Milestone 3: a removed agent stays in the history of its tasks.
-  'ALTER TABLE agents ADD COLUMN removed_at INTEGER;'
+  'ALTER TABLE agents ADD COLUMN removed_at INTEGER;',
+  // Milestone 4: the last message an agent has seen.
+  'ALTER TABLE agents ADD COLUMN read_up_to INTEGER NOT NULL DEFAULT 0;'
 ]
 
 export function openDatabase(file: string): DatabaseSync {

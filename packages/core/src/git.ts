@@ -75,6 +75,23 @@ export async function commitAll(dir: string, message: string): Promise<string> {
   return git(dir, 'rev-parse', 'HEAD')
 }
 
+/** Commits these files and nothing else, whatever else has changed. */
+export async function commitOnly(dir: string, files: string[], message: string): Promise<void> {
+  await git(dir, 'add', '--', ...files)
+  await git(dir, ...OURS, 'commit', '--quiet', '-m', message, '--', ...files)
+}
+
+export async function isClean(dir: string, file: string): Promise<boolean> {
+  return (await git(dir, 'status', '--porcelain', '--', file)) === ''
+}
+
+export async function isIgnored(dir: string, file: string): Promise<boolean> {
+  return git(dir, 'check-ignore', '--quiet', '--', file).then(() => true, (error) => {
+    if ((error as { code?: unknown }).code === 1) return false // git check-ignore: not ignored
+    throw error
+  })
+}
+
 /** Ignores secret files for this computer only, without changing the user's own files. */
 export async function excludeSecrets(dir: string): Promise<void> {
   const file = resolve(dir, await git(dir, 'rev-parse', '--git-path', 'info/exclude'))

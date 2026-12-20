@@ -1,5 +1,5 @@
 import type { AgentEvent } from '@ensemble/adapters/types'
-import type { Activity, AgentCard, AgentStatus, ProjectDetail, Task, TaskStatus, Team } from '@ensemble/core/types'
+import type { Activity, AgentCard, AgentStatus, Message, ProjectDetail, Task, TaskStatus, Team } from '@ensemble/core/types'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { AgentSetup } from '../../api'
 import { api, messageOf, onChange } from './api'
@@ -130,6 +130,12 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
             {team.tasks.map((t) => <TaskView key={t.id} task={t} canStart={canWork(team.agents.find((a) => a.id === t.agentId))} run={run} />)}
           </ul>
         </section>
+        {team.messages.length > 0 && (
+          <section>
+            <h3>Messages</h3>
+            <Messages messages={team.messages} />
+          </section>
+        )}
         {children}
       </div>
 
@@ -154,14 +160,39 @@ function TaskView({ task, canStart, run }: { task: Task; canStart: boolean; run:
   return (
     <li>
       <strong>{task.title}</strong>
-      <span className="hint">{task.agentRole}</span>
+      <span className="hint">{task.agentRole}{task.from && `, from the ${task.from}`}</span>
       <span className={`status ${task.status === 'in_progress' ? 'working' : task.status === 'blocked' ? 'error-text' : ''}`}>
-        {TASK_STATUS[task.status]}
+        {task.waitsFor === 'previous' ? `Starts after the ${task.from}’s task is done`
+          : task.waitsFor === 'user' ? 'Waiting for your OK'
+            : task.waitsFor === 'agent' ? 'Next in line' : TASK_STATUS[task.status]}
       </span>
       {task.result && <span className="result">{task.result}</span>}
       {task.status === 'in_progress' && <button onClick={() => run(() => api.stopTask(task.id))}>Stop</button>}
       {task.canContinue && <button disabled={!canStart} onClick={() => run(() => api.continueTask(task.id))}>Continue</button>}
+      {task.status === 'todo' && (
+        <span className="row">
+          <button disabled={!canStart} onClick={() => run(() => api.continueTask(task.id))}>Start now</button>
+          <button className="quiet" onClick={() => run(() => api.cancelTask(task.id))}>Cancel task</button>
+        </span>
+      )}
     </li>
+  )
+}
+
+/** What the agents told each other. */
+function Messages({ messages }: { messages: Message[] }) {
+  const list = useRef<HTMLUListElement>(null)
+  const lastId = messages.at(-1)?.id
+  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [lastId])
+  return (
+    <ul className="messages" ref={list} tabIndex={0} aria-label="Messages in the team">
+      {messages.map((m) => (
+        <li key={m.id}>
+          <strong>{m.from ?? 'You'} to {m.to ?? 'everyone'}</strong>
+          <span>{m.text}</span>
+        </li>
+      ))}
+    </ul>
   )
 }
 

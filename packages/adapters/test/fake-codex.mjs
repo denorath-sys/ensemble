@@ -4,6 +4,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
+import { useTeam } from './fake-team.mjs'
 
 const args = process.argv.slice(2)
 const marker = join(process.env.FAKE_CLAUDE_HOME ?? process.cwd(), 'codex-signed-in')
@@ -18,7 +19,7 @@ else if (args.join(' ') === 'login status') {
   await wait(Number(process.env.FAKE_LOGIN_MS ?? 200))
   writeFileSync(marker, '')
 } else {
-  let thread
+  let thread, team
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line)
     if (method === 'initialize') send({ id, result: { userAgent: 'fake' } })
@@ -28,6 +29,8 @@ else if (args.join(' ') === 'login status') {
     if (method === 'thread/start' || method === 'thread/resume') {
       if (params.sandbox !== 'read-only') throw new Error('would mark the folder as trusted')
       thread = params.threadId ?? 'thread-1'
+      const server = params.config?.mcp_servers.ensemble
+      if (server) team = { url: server.url, token: process.env[server.bearer_token_env_var] }
       send({ id, result: { model: 'fake-gpt', thread: { id: thread, cliVersion: '9.9.9' } } })
     }
     if (method === 'turn/start') {
@@ -42,6 +45,8 @@ else if (args.join(' ') === 'login status') {
         send({ method: 'turn/completed', params: { threadId: thread, turn: { ...turn, status: 'failed', error: { message: 'You hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' } } } })
         continue
       }
+      const answers = await useTeam(prompt, team)
+      if (answers) item({ type: 'agentMessage', id: 'i0', text: answers })
       const path = join(process.cwd(), 'codex.txt')
       writeFileSync(path, params.sandboxPolicy.type)
       item({ type: 'fileChange', id: 'i1', changes: [{ path, kind: 'add', diff: '' }] })

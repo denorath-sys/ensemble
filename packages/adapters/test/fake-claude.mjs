@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
+import { useTeam } from './fake-team.mjs'
 
 const args = process.argv.slice(2)
 const marker = join(process.env.FAKE_CLAUDE_HOME ?? process.cwd(), 'signed-in')
@@ -37,6 +38,11 @@ if (args[0] === '--version') {
     type: 'result', subtype: 'success', is_error: false, session_id, usage: { input_tokens: 10, output_tokens: 5 }, permission_denials: [], ...extra
   })
 
+  const server = args.includes('--mcp-config') ? JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.ensemble : null
+  const team = server && {
+    url: server.url, token: server.headers.Authorization.replace(/^Bearer \$\{(\w+)\}$/, (_, name) => process.env[name])
+  }
+
   for await (const line of createInterface({ input: process.stdin })) {
     const prompt = JSON.parse(line).message.content
     out({ type: 'system', subtype: 'init', session_id, model: 'fake-model', claude_code_version: '9.9.9', cwd: process.cwd(), tools: [] })
@@ -57,6 +63,11 @@ if (args[0] === '--version') {
       write('README.md', 'both versions\n')
       result({ result: 'Combined both.' })
       continue
+    }
+    const answers = await useTeam(prompt, team ?? undefined)
+    if (answers) {
+      say([{ type: 'text', text: answers }])
+      await wait(Number(process.env.FAKE_TEAM_MS ?? 0))
     }
     if (prompt.includes('NOTHING')) { result({ result: 'Nothing to change.' }); continue }
     say([{ type: 'text', text: 'I will make the page.' }])

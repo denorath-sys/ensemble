@@ -28,7 +28,11 @@ function createApi(store: ProjectStore, runner: TaskRunner, setups: Setups): Ens
     openProject: async (id) => store.open(id),
     createProject: (input) => store.create(input),
     openFolder: (input) => store.openFolder(input),
-    updateProject: async (id, change) => store.update(id, change),
+    updateProject: async (id, change) => {
+      const project = store.update(id, change)
+      runner.startWaiting() // The new level may no longer need the user's OK.
+      return project
+    },
     forgetProject: (id) => runner.forget(id),
     revealProject: async (id) => {
       const problem = await shell.openPath(store.get(id).path)
@@ -58,6 +62,7 @@ function createApi(store: ProjectStore, runner: TaskRunner, setups: Setups): Ens
       await runner.continueTask(id)
     },
     stopTask: async (id) => runner.stopTask(id),
+    cancelTask: async (id) => runner.cancelTask(id),
     getSetups: (recheck) => setups.list(recheck),
     installAgent: (id) => setups.install(id),
     signIn: (id) => setups.signIn(id),

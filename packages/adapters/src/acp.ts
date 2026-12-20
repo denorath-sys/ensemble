@@ -4,6 +4,7 @@ import { isObject, list, number, object, oneLine, text, type Json } from './json
 import { Rpc, RpcError } from './rpc'
 import { CliRun } from './run'
 import { canConfine, confine } from './sandbox'
+import { describeTeamTool, TEAM } from './team'
 import type { AgentAdapter, AgentEvent, AgentRun, SetupStatus, SignIn, StartOptions, UsageLimit } from './types'
 
 // The Agent Client Protocol: one way to drive many agents. https://agentclientprotocol.com
@@ -156,18 +157,27 @@ class AcpRun extends CliRun {
     ))
   }
 
-  send(message: string): void {
-    if (!this.ended) this.queue.push(message)
+  /** Read once the current turn is over. */
+  async send(message: string): Promise<boolean> {
+    if (this.ended || this.result) return false
+    this.queue.push(message)
+    return true
   }
 
   private async begin(): Promise<void> {
-    const { workdir, instructions, prompt, resume } = this.options
+    const { workdir, instructions, prompt, resume, team } = this.options
     const hello = await this.rpc.call('initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: 'ensemble', title: 'Ensemble', version: '0.1.0' }
     })
-    const place = { cwd: workdir, mcpServers: [] }
+    const canJoin = object(object(hello.agentCapabilities).mcpCapabilities).http === true
+    const place = {
+      cwd: workdir,
+      mcpServers: team && canJoin
+        ? [{ type: 'http', name: TEAM, url: team.url, headers: [{ name: 'Authorization', value: `Bearer ${team.token}` }] }]
+        : []
+    }
     const opened = resume
       ? await this.rpc.call('session/resume', { sessionId: resume, ...place })
       : await this.rpc.call('session/new', place)
@@ -259,6 +269,8 @@ const KNOWN = [...CHANGES, 'execute', 'read', 'search', 'fetch', 'think']
 
 /** Work inside the folder is fine. Commands need a sandbox around them. Everything else is refused. */
 export function isAllowed(call: Json, workdir: string, sandboxed: boolean): boolean {
+  // Antigravity also offers the tool servers from the user's own settings. Only the team's is fine.
+  if (call.name === 'call_mcp_tool') return object(call.rawInput).ServerName === TEAM
   const kind = String(call.kind)
   if (!KNOWN.includes(kind)) return false
   const places = list(call.locations).map((l) => String(l.path))
@@ -279,6 +291,7 @@ export function parseTool(update: Json, shown: Set<string>, workdir: string): Ag
   const ended = status === 'completed' || status === 'failed'
   const events: AgentEvent[] = []
   if (!shown.has(id) && status !== 'pending' && (update.kind || update.title)) {
+    if (isPlumbing(update)) return []
     shown.add(id)
     if (update.kind !== 'think') events.push({ type: 'tool', id, name: text(update.kind) ?? 'other', summary: describe(update, workdir) })
   }
@@ -286,7 +299,23 @@ export function parseTool(update: Json, shown: Set<string>, workdir: string): Ag
   return events
 }
 
+/** Antigravity reads a tool's description from its own folder before using it. Not worth showing. */
+const isPlumbing = (update: Json): boolean =>
+  update.name === 'list_resources' || list(update.locations).some((l) => String(l.path).includes(`/mcp/${TEAM}/`))
+
+/** Which team tool a call uses. Antigravity names it; OpenCode writes a line of code that calls it. */
+function teamTool(update: Json): string | null {
+  const input = object(update.rawInput)
+  if (update.name === 'call_mcp_tool' && input.ServerName === TEAM) return describeTeamTool(String(input.ToolName), object(input.Arguments))
+  const used = /\btools\.ensemble\.(\w+)\(/.exec(text(input.code) ?? '')
+  if (!used) return null
+  const to = /\bto:\s*(["'`])(.*?)\1/.exec(String(input.code))
+  return describeTeamTool(used[1]!, to ? { to: to[2] } : {})
+}
+
 function describe(update: Json, workdir: string): string {
+  const team = teamTool(update)
+  if (team) return team
   const path = text(list(update.locations)[0]?.path)
   const file = path ? relative(workdir, path) || 'the folder' : null
   const title = oneLine(text(update.title) ?? 'a tool')
@@ -298,6 +327,6 @@ function describe(update: Json, workdir: string): string {
     case 'execute': return `Running ${title}`
     case 'search': return `Searching: ${title}`
     case 'fetch': return `Opening ${title}`
-    default: return `Using ${title}`
+    default: return title === 'execute' ? 'Looking up its tools' : `Using ${title}`
   }
 }

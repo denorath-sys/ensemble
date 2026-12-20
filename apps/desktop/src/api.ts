@@ -31,6 +31,7 @@ export interface EnsembleApi {
   startTask(input: StartTaskInput): Promise<StartTaskResult>
   continueTask(taskId: string): Promise<void>
   stopTask(taskId: string): Promise<void>
+  cancelTask(taskId: string): Promise<void>
   getSetups(recheck?: boolean): Promise<AgentSetup[]>
   installAgent(id: string): Promise<void>
   signIn(id: string): Promise<void>
@@ -41,7 +42,7 @@ export interface EnsembleApi {
 export const API_METHODS = [
   'listProjects', 'openProject', 'createProject', 'openFolder', 'updateProject',
   'forgetProject', 'revealProject', 'defaultParentDir', 'chooseFolder',
-  'getTeam', 'addAgent', 'removeAgent', 'startTask', 'continueTask', 'stopTask',
+  'getTeam', 'addAgent', 'removeAgent', 'startTask', 'continueTask', 'stopTask', 'cancelTask',
   'getSetups', 'installAgent', 'signIn', 'reopenSignIn', 'cancelSignIn'
 ] as const satisfies readonly (keyof EnsembleApi)[]
 

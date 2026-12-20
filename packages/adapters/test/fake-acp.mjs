@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
+import { useTeam } from './fake-team.mjs'
 
 const send = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`)
 
@@ -26,13 +27,16 @@ export async function serveAcp({ file, signedIn = true, models = [] }) {
     return ok
   }
   let model = models[0]
+  let team
 
   createInterface({ input: process.stdin }).on('line', async (line) => {
     const { id, method, params, result } = JSON.parse(line)
     if (!method) return answers.get(id)?.(result)
-    if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentInfo: { name: 'Fake', version: '9.9.9' } } })
+    if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentInfo: { name: 'Fake', version: '9.9.9' }, agentCapabilities: { mcpCapabilities: { http: true } } } })
     if (method === 'session/new' && !signedIn) return send({ id, error: { code: -32000, message: 'Authentication required' } })
     if (method === 'session/new' || method === 'session/resume') {
+      const server = params.mcpServers.find((s) => s.name === 'ensemble')
+      if (server) team = { url: server.url, token: server.headers[0].value.replace('Bearer ', '') }
       send({ id, result: { ...(method === 'session/new' ? { sessionId: 's1' } : {}), configOptions: models.length ? [{ id: 'model', currentValue: model, options: models.map((value) => ({ value })) }] : [] } })
     }
     if (method === 'session/set_config_option') { model = params.value; send({ id, result: {} }) }
@@ -41,6 +45,9 @@ export async function serveAcp({ file, signedIn = true, models = [] }) {
       say('Starting the work.')
       const here = join(process.cwd(), file)
       await call('c1', 'edit', 'write', here, () => writeFileSync(here, 'made by a fake'))
+      if (prompt.includes('ECHO')) say(prompt)
+      const answers = await useTeam(prompt, team)
+      if (answers) say(answers)
       if (prompt.includes('OUTSIDE')) await call('c2', 'edit', 'write', '/etc/hosts')
       if (prompt.includes('ESCAPE')) {
         // A command that ignores the rules. Only the sandbox can stop it.

@@ -69,7 +69,7 @@ it('asks before saving the user’s own changes, and leaves secrets out', async 
   await start('Make a page', true)
   await idle()
   expect(projects.get(project.id).checkpoints.map((c) => c.label)).toEqual(['Make a page', 'Your changes', 'Project created'])
-  expect(git(project.path, 'ls-files')).toBe('README.md\nindex.html\nmine.txt')
+  expect(git(project.path, 'ls-files')).toBe('AGENTS.md\nCLAUDE.md\nGEMINI.md\nREADME.md\nindex.html\nmine.txt')
 })
 
 it('allows one task at a time for each agent', async () => {

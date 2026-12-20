@@ -72,3 +72,33 @@ Checked against codex-cli 0.179.0 and Antigravity CLI 1.6.1 (both signed out), a
 
 - Claude Code reports its usage only while it works, so its bars appear after the first task since the app was opened. They come from an undocumented field (`unifiedWindows`).
 - ACP agents have full network access, because the sandbox cannot tell the model's traffic from a command's.
+
+## Milestone 4 (2026-12-20)
+
+Connections checked with real programs: Claude Code 2.1.353, Antigravity 1.6.1, OpenCode 2.6.6 and codex-cli 0.179.0 (signed out, so only the connection).
+
+- **The team server speaks MCP over HTTP on 127.0.0.1**, with the official SDK (version 2) on a free port. All four programs accept this, so there is one server and no helper program per agent.
+- **Each run gets its own random key**, which stops working when the run ends. The server knows from it who is asking. Claude Code and Codex read the key from an environment variable, because a command line is visible to other programs. Requests from web pages are refused.
+- **Four tools: `post_message`, `read_messages`, `list_tasks`, `hand_off_task`.** Left out from the brief's list, on purpose:
+  - `claim_task`: agents only run when they have a task, so nobody would be there to claim one. Tasks always have an owner.
+  - `report_done`: an agent is done when its run ends, and its closing message is the report.
+  - `ask_user` and `request_review`: milestone 5, with the approval cards and the manager.
+- **A handed-on task starts after the first one is merged**, so the next agent has the work in its folder. If the first task fails, the next one waits.
+- **At most 10 handed-on tasks per request of the user.** Otherwise two agents could keep each other busy until the plans are empty.
+- **At the level "Every step", a handed-on task waits for the user.** At the other two it starts by itself.
+- **Opening the app never starts work.** Tasks that were next when it closed wait for the user's OK.
+- **Messages reach a working agent at once**, as an extra message marked as coming from a teammate. Others get them with their next task. A message alone does not start anybody.
+- **An agent that is alone gets no team tools.** They would only cost tokens.
+- **The team's text is in `AGENTS.md`; `CLAUDE.md` and `GEMINI.md` point to it.** Ensemble only changes its own marked block, skips links and ignored files, and commits just these files before a task.
+- **Agents are told to read `AGENTS.md`.** Claude Code does not load `CLAUDE.md` by itself here, because that setting would also load a project's hooks.
+- **Antigravity may use only Ensemble's tool server.** Before this, a server from the user's own Antigravity settings would have been allowed too.
+
+### Checked with real agents (2026-12-20)
+
+- Two OpenCode agents on free models: one wrote a story and handed the web page on; the other built it from that file. About one minute.
+- Claude Code and Antigravity, asked in Turkish: Claude added a counter, sent its name as a message and handed a text on; Antigravity wrote it with the right name. About 45 seconds.
+
+### Known gaps
+
+- Antigravity and OpenCode read a teammate's message only after their current turn, not in the middle of it.
+- Codex has used a team tool in a test call, not yet in a real task.

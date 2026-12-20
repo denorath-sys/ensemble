@@ -4,6 +4,7 @@ import { list, number, object, oneLine, text, type Json } from './json'
 import { killTree, spawnCli } from './process'
 import { Rpc } from './rpc'
 import { CliRun } from './run'
+import { describeTeamTool, TEAM, TEAM_TOKEN } from './team'
 import type { AgentAdapter, AgentEvent, AgentRun, SetupStatus, SignIn, StartOptions, UsageLimit } from './types'
 
 // Checked against codex-cli 0.179.0: its generated protocol types, and real signed-out output.
@@ -73,7 +74,7 @@ class CodexRun extends CliRun {
   private tokens = { inputTokens: null as number | null, outputTokens: null as number | null }
 
   constructor(file: string, options: StartOptions) {
-    super('Codex', file, ['app-server'], options.workdir)
+    super('Codex', file, ['app-server'], options.workdir, options.team && { [TEAM_TOKEN]: options.team.token })
     this.options = options
     this.rpc = new Rpc(this.child, {
       onNotification: (method, params) => this.read(method, params),
@@ -83,19 +84,22 @@ class CodexRun extends CliRun {
     this.begin().catch((error: Error) => this.fail(error.message))
   }
 
-  send(message: string): void {
-    if (this.ended || !this.turnId) return
-    this.rpc.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input: input(message) }).catch(() => {})
+  send(message: string): Promise<boolean> {
+    if (this.ended || !this.turnId) return Promise.resolve(false)
+    return this.rpc.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input: input(message) })
+      .then(() => true, () => false)
   }
 
   private async begin(): Promise<void> {
-    const { workdir, instructions, prompt, resume } = this.options
+    const { workdir, instructions, prompt, resume, team } = this.options
     await this.rpc.call('initialize', CLIENT)
     this.rpc.notify('initialized')
     const settings = {
       cwd: workdir, approvalPolicy: 'never', developerInstructions: instructions,
       // Asking for write access here would mark the folder as trusted in the user's own Codex settings.
-      sandbox: 'read-only'
+      sandbox: 'read-only',
+      // For this thread only: nothing is written to the user's own Codex settings.
+      ...(team ? { config: { mcp_servers: { [TEAM]: { url: team.url, bearer_token_env_var: TEAM_TOKEN, default_tools_approval_mode: 'approve' } } } } : {})
     }
     const opened = resume
       ? await this.rpc.call('thread/resume', { threadId: resume, excludeTurns: true, ...settings })
@@ -155,7 +159,8 @@ function describe(item: Json, workdir: string): string | null {
       return `Changing ${files.slice(0, 3).join(', ') || 'files'}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`
     }
     case 'webSearch': return `Searching the web for “${text(item.query) ?? ''}”`
-    case 'mcpToolCall': return `Using ${text(item.tool) ?? 'a tool'}`
+    case 'mcpToolCall':
+      return item.server === TEAM ? describeTeamTool(String(item.tool), object(item.arguments)) : `Using ${text(item.tool) ?? 'a tool'}`
     default: return null
   }
 }

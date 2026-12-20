@@ -82,14 +82,30 @@ export interface Task {
   status: TaskStatus
   /** The agent's closing message, or why the task stopped. */
   result: string | null
-  /** The agent can pick up where it stopped. */
+  /** The agent can pick up where it stopped, or start again. */
   canContinue: boolean
+  /** The role of the agent that handed this task on. Null when the user gave it. */
+  from: string | null
+  /** Why a task has not started: the one before it, the user's OK, or a free agent. */
+  waitsFor: 'previous' | 'user' | 'agent' | null
+  createdAt: number
+}
+
+/** One agent telling another something. */
+export interface Message {
+  id: number
+  from: string | null
+  /** Null means everyone. */
+  to: string | null
+  text: string
   createdAt: number
 }
 
 export interface Team {
   agents: AgentCard[]
   tasks: Task[]
+  /** The latest ones, oldest first. */
+  messages: Message[]
 }
 
 export interface StartTaskInput {

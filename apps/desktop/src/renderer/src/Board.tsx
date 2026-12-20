@@ -53,7 +53,7 @@ export function Board({ project, onChange, onError, onForgotten }: Props) {
       </section>
 
       <ApprovalPicker value={project.approvalLevel} onChange={(approvalLevel) => save({ approvalLevel })} />
-      <p className="hint">For now you approve by starting each task yourself. Questions during a task come in a later version.</p>
+      <p className="hint">With “Every step”, a task that one agent hands to another waits until you start it. Questions during a task come in a later version.</p>
 
       <TeamPanel project={project} onError={onError} onMerged={onChange}>
         <section>

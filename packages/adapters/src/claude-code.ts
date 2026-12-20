@@ -2,6 +2,7 @@ import { relative } from 'node:path'
 import { Cli } from './cli'
 import { isObject, number, object, oneLine, text, type Json } from './json'
 import { CliRun, lines } from './run'
+import { describeTeamTool, TEAM, TEAM_TOKEN } from './team'
 import type { AgentAdapter, AgentEvent, AgentRun, RunResult, SetupStatus, SignIn, StartOptions, UsageLimit } from './types'
 
 // Flags checked against `claude --help` and real output of version 2.1.353. See DECISIONS.md.
@@ -82,27 +83,33 @@ export function buildArgs(o: StartOptions): string[] {
     '--tools', TOOLS.join(','),
     '--settings', JSON.stringify(settings),
     '--append-system-prompt', o.instructions,
+    ...(o.team ? [
+      '--mcp-config', JSON.stringify({
+        mcpServers: { [TEAM]: { type: 'http', url: o.team.url, headers: { Authorization: `Bearer \${${TEAM_TOKEN}}` } } }
+      }),
+      '--allowedTools', `mcp__${TEAM}`
+    ] : []),
     ...(o.resume ? ['--resume', o.resume] : [])
   ]
 }
 
 class ClaudeRun extends CliRun {
   private readonly workdir: string
-
   private readonly onUsage: (usage: UsageLimit[]) => void
 
   constructor(file: string, options: StartOptions, onUsage: (usage: UsageLimit[]) => void) {
-    super('Claude Code', file, buildArgs(options), options.workdir)
+    super('Claude Code', file, buildArgs(options), options.workdir, options.team && { [TEAM_TOKEN]: options.team.token })
     this.workdir = options.workdir
     this.onUsage = onUsage
     lines(this.child.stdout, (line) => this.read(line))
-    this.send(options.prompt)
+    void this.send(options.prompt)
   }
 
-  send(message: string): void {
-    if (this.ended) return
+  async send(message: string): Promise<boolean> {
+    if (this.ended || !this.child.stdin.writable) return false
     const line = { type: 'user', message: { role: 'user', content: message }, parent_tool_use_id: null }
     this.child.stdin.write(`${JSON.stringify(line)}\n`)
+    return true
   }
 
   private read(line: string): void {
@@ -187,6 +194,7 @@ function parseWindows(windows: Json): UsageLimit[] {
 function describeTool(name: string, input: Json, workdir: string): string {
   const path = text(input.file_path) ?? text(input.notebook_path)
   const file = path ? relative(workdir, path) || path : 'a file'
+  if (name.startsWith(`mcp__${TEAM}__`)) return describeTeamTool(name.slice(`mcp__${TEAM}__`.length), input)
   switch (name) {
     case 'Read': return `Reading ${file}`
     case 'Write': return `Writing ${file}`

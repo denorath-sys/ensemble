@@ -40,6 +40,8 @@ export interface StartOptions {
   instructions: string
   /** Paths the agent must not write to, even from a shell command. */
   protectedPaths: string[]
+  /** The team's tool server. The token is this agent's own and works only during this run. */
+  team?: { url: string; token: string }
   /** Continue this earlier session instead of starting a new one. */
   resume?: string
 }
@@ -47,8 +49,8 @@ export interface StartOptions {
 export interface AgentRun {
   /** Every event in order, ending with exactly one 'finished'. */
   stream(): AsyncIterable<AgentEvent>
-  /** Adds a message while the agent is working. */
-  send(message: string): void
+  /** Adds a message while the agent is working. False when it came too late to be read. */
+  send(message: string): Promise<boolean>
   stop(): void
   status(): 'running' | 'finished'
 }

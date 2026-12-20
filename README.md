@@ -2,7 +2,7 @@
 
 A desktop app that lets one person run several AI coding agents together on one project, using the plans they already pay for.
 
-**Status:** milestone 3 of 7. You can create projects, connect Claude Code, Codex, Antigravity and OpenCode, put them in a team, and give each one tasks to work on at the same time. See [PLAN.md](PLAN.md).
+**Status:** milestone 4 of 7. You can create projects, connect Claude Code, Codex, Antigravity and OpenCode, put them in a team, and give each one tasks to work on at the same time. The agents can message each other and hand tasks on. See [PLAN.md](PLAN.md).
 
 ## Run it
 
@@ -28,6 +28,7 @@ The first start downloads Electron.
 
 - `packages/core`: projects, tasks, git, database. Knows nothing about Electron.
 - `packages/adapters`: one adapter per agent CLI, behind a common interface.
+- `packages/mcp-server`: the tools agents use to message each other and hand tasks on.
 - `apps/desktop`: the Electron app.
 
 Choices are explained in [DECISIONS.md](DECISIONS.md), provider rules in [docs/PROVIDER_TERMS.md](docs/PROVIDER_TERMS.md).
