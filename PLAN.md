@@ -1,6 +1,6 @@
 # Ensemble: plan
 
-Status: **approved 2026-12-20**. Milestone 1 is built. Milestones 2 and 3 are built and tested with stand-ins for Claude Code, Codex and Antigravity; real tasks there need a sign-in. OpenCode was tested with real models. The user is at sea and cannot test, so Claude does the testing. Written 2026-12-20.
+Status: **approved 2026-12-20**. Milestone 1 is built. Milestones 2 and 3 are built and tested. Claude Code, Antigravity and OpenCode did real tasks; Codex was only tested signed out and with a stand-in. The user is at sea and cannot test, so Claude does the testing. Written 2026-12-20.
 
 ## 1. This Mac
 

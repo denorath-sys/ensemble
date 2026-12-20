@@ -84,6 +84,7 @@ describe('ACP agents', () => {
     expect(await signIn.url).toMatch(/^https:\/\/accounts\.google\.com\//)
     await signIn.done
     expect(await agy!.status()).toMatchObject({ signedIn: true, billing: 'plan' })
+    expect(await agy!.usage!()).toEqual([{ name: 'Gemini Models, weekly limit', usedPercent: 25, resetsAt: 1800000000 }])
     expect((await run(agy, 'Make it', 'old'))[0]).toMatchObject({ type: 'started', externalId: 'old' })
   })
 
@@ -92,6 +93,16 @@ describe('ACP agents', () => {
     expect(events.filter((e) => e.type === 'denied')).toHaveLength(1)
     expect(events.at(-1)).toMatchObject({ outcome: 'ok' })
     expect((await run(opencode, 'CANCEL')).at(-1)).toMatchObject({ outcome: 'failed' })
+  })
+
+  it('makes an agent go on when it stops silently after a refusal', async () => {
+    const events = await run(opencode, 'SILENT')
+    expect(events.at(-1)).toMatchObject({ outcome: 'ok', message: 'Finished with opencode/deepseek-v9-free.' })
+    process.env.FAKE_NEVER = '1'
+    const never = await run(opencode, 'Make it')
+    delete process.env.FAKE_NEVER
+    expect(never.filter((e) => e.type === 'denied')).toHaveLength(4)
+    expect(never.at(-1)).toMatchObject({ outcome: 'failed', message: 'The agent stopped after something was not allowed.' })
   })
 
   it.runIf(canConfine())('stops a command that writes outside the folder', async () => {

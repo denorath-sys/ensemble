@@ -78,4 +78,10 @@ await appTest('projects', async ({ launch, shot, chooseFolder, work, dataDir }) 
   await page.waitForTimeout(300)
   assert.ok(await page.evaluate(() => document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth))
   await shot('6-small')
+
+  // 8. The app quits by itself when no agent is working.
+  const program = app.process()
+  const ended = new Promise((resolve) => program.once('exit', () => resolve(true)))
+  program.kill('SIGTERM')
+  assert.ok(await Promise.race([ended, new Promise((resolve) => setTimeout(() => resolve(false), 5000))]), 'the app did not quit')
 })

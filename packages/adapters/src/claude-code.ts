@@ -1,8 +1,8 @@
 import { relative } from 'node:path'
 import { Cli } from './cli'
-import { isObject, number, oneLine, text, type Json } from './json'
+import { isObject, number, object, oneLine, text, type Json } from './json'
 import { CliRun, lines } from './run'
-import type { AgentAdapter, AgentEvent, AgentRun, RunResult, SetupStatus, SignIn, StartOptions } from './types'
+import type { AgentAdapter, AgentEvent, AgentRun, RunResult, SetupStatus, SignIn, StartOptions, UsageLimit } from './types'
 
 // Flags checked against `claude --help` and real output of version 2.1.353. See DECISIONS.md.
 
@@ -20,6 +20,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   readonly name = 'Claude Code'
   readonly note = null
   private readonly cli: Cli
+  /** Claude Code reports this only while it works, so it is empty until the first task. */
+  private lastUsage: UsageLimit[] = []
 
   /** `binary` replaces the search for the installed CLI. Used by tests. */
   constructor(binary?: string) {
@@ -38,7 +40,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
   install(): Promise<void> { return this.cli.install() }
   async signIn(): Promise<SignIn> { return this.cli.signIn(['auth', 'login']) }
-  async start(options: StartOptions): Promise<AgentRun> { return new ClaudeRun(this.cli.require(), options) }
+  async start(options: StartOptions): Promise<AgentRun> {
+    return new ClaudeRun(this.cli.require(), options, (usage) => { this.lastUsage = usage })
+  }
+
+  async usage(): Promise<UsageLimit[]> { return this.lastUsage }
 }
 
 /** Reads only the two fields needed. The account's email and ids are ignored on purpose. */
@@ -83,9 +89,12 @@ export function buildArgs(o: StartOptions): string[] {
 class ClaudeRun extends CliRun {
   private readonly workdir: string
 
-  constructor(file: string, options: StartOptions) {
+  private readonly onUsage: (usage: UsageLimit[]) => void
+
+  constructor(file: string, options: StartOptions, onUsage: (usage: UsageLimit[]) => void) {
     super('Claude Code', file, buildArgs(options), options.workdir)
     this.workdir = options.workdir
+    this.onUsage = onUsage
     lines(this.child.stdout, (line) => this.read(line))
     this.send(options.prompt)
   }
@@ -101,6 +110,7 @@ class ClaudeRun extends CliRun {
     try { message = JSON.parse(line) } catch { return }
     const parsed = parseMessage(message, this.workdir)
     for (const event of parsed.events) this.events.push(event)
+    if (parsed.usage?.length) this.onUsage(parsed.usage)
     if (parsed.result) {
       this.result = parsed.result
       // Closing the input tells the CLI to exit, unless a sent message is still queued.
@@ -109,7 +119,7 @@ class ClaudeRun extends CliRun {
   }
 }
 
-interface Parsed { events: AgentEvent[]; result?: RunResult; queued?: boolean }
+interface Parsed { events: AgentEvent[]; usage?: UsageLimit[]; result?: RunResult; queued?: boolean }
 
 /** Turns one line of the CLI's output into Ensemble events. Unknown lines are ignored. */
 export function parseMessage(m: unknown, workdir: string): Parsed {
@@ -143,7 +153,7 @@ export function parseMessage(m: unknown, workdir: string): Parsed {
   if (m.type === 'rate_limit_event' && isObject(m.rate_limit_info)) {
     const { status, resetsAt } = m.rate_limit_info
     const state = status === 'rejected' ? 'reached' : status === 'allowed_warning' ? 'near' : 'ok'
-    return { events: [{ type: 'limit', state, resetsAt: number(resetsAt) }] }
+    return { events: [{ type: 'limit', state, resetsAt: number(resetsAt) }], usage: parseWindows(object(m.rate_limit_info.unifiedWindows)) }
   }
   if (m.type === 'result') {
     const usage = isObject(m.usage) ? m.usage : {}
@@ -161,6 +171,16 @@ export function parseMessage(m: unknown, workdir: string): Parsed {
     }
   }
   return { events: [] }
+}
+
+const WINDOWS = { five_hour: '5-hour limit', seven_day: 'Weekly limit' }
+
+/** Utilization runs from 0 to 1. This field is not in the docs, so it may go missing. */
+function parseWindows(windows: Json): UsageLimit[] {
+  return Object.entries(WINDOWS).flatMap(([key, name]) => {
+    const used = number(object(windows[key]).utilization)
+    return used === null ? [] : [{ name, usedPercent: used * 100, resetsAt: number(object(windows[key]).resetsAt) }]
+  })
 }
 
 /** A short line for people who do not read code. */

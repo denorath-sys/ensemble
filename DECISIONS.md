@@ -41,7 +41,7 @@ Checked against Claude Code 2.1.353.
 
 ### Known gaps
 
-- No real task has run yet: that needs a signed-in account. Until then it is not proven that Claude Code's sandbox blocks writes outside the work folder.
+- ~~No real task has run yet.~~ Done on 2026-12-20 with a signed-in account: one task worked, and writing outside the folder, writing to `.git`, reaching the network and opening an app were all blocked.
 - The approval level has no effect during a task yet (milestone 5).
 - Sign-in needs the browser on the same computer. There is no field for entering a code by hand.
 - The Windows installer and Windows process handling are written but have never run.
@@ -62,8 +62,13 @@ Checked against codex-cli 0.179.0 and Antigravity CLI 1.6.1 (both signed out), a
 - **Git operations take turns within a project**; the agents themselves work in parallel, at most four at once.
 - **A removed agent stays in the database**, so old tasks keep their history.
 
+### Checked with real accounts (2026-12-20)
+
+- Claude Code (a paid plan) and Antigravity (Google AI Plus) worked side by side on one project and both results were merged. Both were stopped from writing outside their folder, writing to `.git` and opening an app.
+- **An agent that ends its turn right after a refusal is told to go on**, at most three times per task. Antigravity 1.6.1 does this, and without it the task looked finished with the work half done.
+- **The app now quits when nothing is running.** A second quit request made inside the first one was lost, so the app stayed open with its database closed. There is an app test for it.
+
 ### Known gaps
 
-- Antigravity has only been started signed out. Its usage numbers are not shown yet, because their format is only visible after signing in.
-- Claude Code's usage shows as a warning near the limit, not as a bar.
+- Claude Code reports its usage only while it works, so its bars appear after the first task since the app was opened. They come from an undocumented field (`unifiedWindows`).
 - ACP agents have full network access, because the sandbox cannot tell the model's traffic from a command's.

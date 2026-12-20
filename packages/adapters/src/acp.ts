@@ -1,10 +1,10 @@
 import { isAbsolute, relative, resolve } from 'node:path'
 import { Cli } from './cli'
-import { list, number, object, oneLine, text, type Json } from './json'
+import { isObject, list, number, object, oneLine, text, type Json } from './json'
 import { Rpc, RpcError } from './rpc'
 import { CliRun } from './run'
 import { canConfine, confine } from './sandbox'
-import type { AgentAdapter, AgentEvent, AgentRun, SetupStatus, SignIn, StartOptions } from './types'
+import type { AgentAdapter, AgentEvent, AgentRun, SetupStatus, SignIn, StartOptions, UsageLimit } from './types'
 
 // The Agent Client Protocol: one way to drive many agents. https://agentclientprotocol.com
 // Checked with Antigravity CLI 1.6.1 (signed out) and OpenCode 2.6.6 (real tasks).
@@ -24,6 +24,8 @@ interface Preset {
   settings: string[]
   /** Null when it works without an account. */
   account: { status: string[]; signIn: string[] } | null
+  /** The command that reports how much of the plan is used. */
+  usage?: { args: string[]; parse: (output: unknown) => UsageLimit[] }
   /** Picks a model from those offered. Null means none is suitable. */
   chooseModel?: (offered: string[]) => string | null
 }
@@ -42,7 +44,8 @@ export const ANTIGRAVITY: Preset = {
   ownSandbox: true,
   dataDirs: ['.gemini', '.cache/antigravity'],
   settings: ['.gemini/config', '.gemini/settings.json', '.gemini/antigravity-cli/settings.json'],
-  account: { status: ['login', '--status'], signIn: ['login'] }
+  account: { status: ['login', '--status'], signIn: ['login'] },
+  usage: { args: ['usage', '--json'], parse: parseAntigravityUsage }
 }
 
 export const OPENCODE: Preset = {
@@ -64,6 +67,18 @@ export const OPENCODE: Preset = {
   // Only free models: anything else could bill per use. The first choice states that it keeps and trains on nothing.
   chooseModel: (offered) => offered.find((m) => /^opencode\/deepseek-.*-free$/.test(m))
     ?? offered.find((m) => /^opencode\/(big-pickle|.*-free)$/.test(m)) ?? null
+}
+
+/** Reports what is left, from 1 down to 0. Seen in version 1.6.1 on a Google AI Plus plan. */
+export function parseAntigravityUsage(output: unknown): UsageLimit[] {
+  const data = object(object(object(output).command).data)
+  return list(data.groups).flatMap((group) => list(group.buckets).flatMap((bucket) => {
+    const left = number(bucket.remaining_fraction)
+    if (left === null) return []
+    const window = bucket.window === 'weekly' ? 'weekly limit' : (text(bucket.window) ?? 'limit')
+    const reset = Date.parse(String(bucket.reset_time)) / 1000
+    return [{ name: `${text(group.name) ?? 'Models'}, ${window}`, usedPercent: (1 - left) * 100, resetsAt: Number.isNaN(reset) ? null : reset }]
+  }))
 }
 
 export class AcpAdapter implements AgentAdapter {
@@ -97,6 +112,13 @@ export class AcpAdapter implements AgentAdapter {
     return this.cli.signIn(this.preset.account.signIn)
   }
 
+  async usage(): Promise<UsageLimit[]> {
+    if (!this.preset.usage) return []
+    const result = await this.cli.capture(this.preset.usage.args)
+    const output: unknown = JSON.parse(result?.stdout || '{}')
+    return isObject(output) ? this.preset.usage.parse(output) : []
+  }
+
   async start(options: StartOptions): Promise<AgentRun> {
     return new AcpRun(this.preset, this.cli.require(), options)
   }
@@ -111,6 +133,8 @@ class AcpRun extends CliRun {
   private readonly queue: string[] = []
   private text = ''
   private lastText = ''
+  /** Something was refused, and the agent has not said anything since. */
+  private cutOff = false
 
   constructor(preset: Preset, file: string, options: StartOptions) {
     const confined = canConfine()
@@ -155,14 +179,21 @@ class AcpRun extends CliRun {
     this.queue.unshift(`${instructions}\n\nYour task:\n${prompt}`)
     let inputTokens: number | null = null
     let outputTokens: number | null = null
+    let reminders = 0
     for (let next = this.queue.shift(); next; next = this.queue.shift()) {
       const turn = await this.rpc.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: next }] })
       this.flush()
       const usage = object(turn.usage)
       inputTokens = number(usage.inputTokens)
       outputTokens = number(usage.outputTokens)
-      if (turn.stopReason !== 'end_turn') {
-        return this.complete({ outcome: 'failed', message: STOP_REASONS[String(turn.stopReason)] ?? `${this.preset.name} stopped early.`, inputTokens, outputTokens })
+      // Some agents end their turn when something is refused, with the work half done.
+      if (this.cutOff && reminders++ < MAX_REMINDERS) {
+        this.cutOff = false
+        this.queue.unshift(GO_ON)
+        continue
+      }
+      if (turn.stopReason !== 'end_turn' || this.cutOff) {
+        return this.complete({ outcome: 'failed', message: STOP_REASONS[this.cutOff ? 'cancelled' : String(turn.stopReason)] ?? `${this.preset.name} stopped early.`, inputTokens, outputTokens })
       }
     }
     this.complete({ outcome: 'ok', message: this.lastText || 'Done.', inputTokens, outputTokens })
@@ -195,6 +226,7 @@ class AcpRun extends CliRun {
     this.text = ''
     if (!said) return
     this.lastText = said
+    this.cutOff = false
     this.events.push({ type: 'text', text: said })
   }
 
@@ -203,10 +235,17 @@ class AcpRun extends CliRun {
     const options = list(params.options)
     const allowed = isAllowed(call, this.options.workdir, this.confined)
     const option = options.find((o) => o.kind === (allowed ? 'allow_once' : 'reject_once'))
-    if (!allowed) this.events.push({ type: 'denied', tool: text(call.title) ?? 'a tool', reason: 'Outside what agents may do' })
+    if (!allowed) {
+      this.flush()
+      this.cutOff = true
+      this.events.push({ type: 'denied', tool: oneLine(text(call.title) ?? 'a tool'), reason: 'Outside what agents may do' })
+    }
     return { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } }
   }
 }
+
+const MAX_REMINDERS = 3
+const GO_ON = 'That last action is not allowed here. Continue the task without it. If it cannot be done without it, say so. Finish with your closing summary.'
 
 const STOP_REASONS: Record<string, string> = {
   max_tokens: 'The answer became too long.',

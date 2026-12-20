@@ -48,6 +48,11 @@ export async function serveAcp({ file, signedIn = true, models = [] }) {
           try { writeFileSync(process.env.FAKE_ESCAPE, 'out'); say('Escaped!') } catch { say('Blocked.') }
         })
       }
+      if (prompt.includes('SILENT') || process.env.FAKE_NEVER) {
+        // Seen with Antigravity 1.6.1: after a refusal the turn just ends.
+        await call('c4', 'edit', 'write', '/etc/hosts')
+        return send({ id, result: { stopReason: 'end_turn' } })
+      }
       await wait(Number(process.env.FAKE_WORK_MS ?? 20))
       if (!prompt.includes('ESCAPE')) say(`Finished with ${model ?? 'the default model'}.`)
       send({ id, result: { stopReason: prompt.includes('CANCEL') ? 'cancelled' : 'end_turn', usage: { inputTokens: 4, outputTokens: 2 } } })

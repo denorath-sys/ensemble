@@ -60,7 +60,7 @@ if (args[0] === '--version') {
     }
     if (prompt.includes('NOTHING')) { result({ result: 'Nothing to change.' }); continue }
     say([{ type: 'text', text: 'I will make the page.' }])
-    out({ type: 'rate_limit_event', session_id, rate_limit_info: { status: 'allowed_warning', resetsAt: 1800000000 } })
+    out({ type: 'rate_limit_event', session_id, rate_limit_info: { status: 'allowed_warning', resetsAt: 1800000000, unifiedWindows: { five_hour: { utilization: 0.63, resetsAt: 1800000000 }, seven_day: { utilization: 0.56 } } } })
     out({ type: 'system', subtype: 'permission_denied', session_id, tool_name: 'WebFetch', message: 'No one can approve this' })
     await wait(Number(process.env.FAKE_WORK_MS ?? 50))
     write('index.html', resume && existsSync('half.txt') ? `resumed after ${readFileSync('half.txt', 'utf8')}` : '<h1>Hello</h1>')

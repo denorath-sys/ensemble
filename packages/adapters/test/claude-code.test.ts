@@ -60,6 +60,9 @@ describe('run', () => {
     expect(events.map((e) => e.type)).toEqual(['started', 'text', 'limit', 'denied', 'tool', 'tool_result', 'finished'])
     expect(events.at(-1)).toEqual({ type: 'finished', outcome: 'ok', message: 'The page is ready.', inputTokens: 10, outputTokens: 5 })
     expect(run.status()).toBe('finished')
+    expect(await adapter.usage()).toEqual([
+      { name: '5-hour limit', usedPercent: 63, resetsAt: 1800000000 }, { name: 'Weekly limit', usedPercent: expect.closeTo(56), resetsAt: null }
+    ])
   })
 
   it('stops quickly', async () => {

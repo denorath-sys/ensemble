@@ -111,11 +111,13 @@ function quitSafely(runner: TaskRunner, setups: Setups, close: () => void): void
       }
       setups.cancelAll()
       await runner.shutdown()
-      close()
       state = 'closed'
-      app.quit()
+      // Not right away: a quit requested while this event is still running is lost.
+      setImmediate(() => app.quit())
     })()
   })
+  // Only now are all windows gone, so nothing can still ask for data.
+  app.on('will-quit', close)
 }
 
 function createWindow(): void {
