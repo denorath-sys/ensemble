@@ -102,3 +102,32 @@ Connections checked with real programs: Claude Code 2.1.353, Antigravity 1.6.1, 
 
 - Antigravity and OpenCode read a teammate's message only after their current turn, not in the middle of it.
 - Codex has used a team tool in a test call, not yet in a real task.
+
+## Milestone 5 (2026-12-20)
+
+- **The manager is an ordinary agent with a role of its own.** Any connected program can fill it. It hands parts out with `hand_off_task`, the same tool everybody has, so there is no second way to make tasks.
+- **The manager's run ends when the parts are handed out.** It is continued, with its memory, once the team is done. Nothing runs, and no plan is used, while it waits.
+- **The check happens in the manager's own copy, with all merged work in it.** It is told that its teammates' summaries are claims, not proof. It can hand out fixes, within the limit of 10 tasks per request.
+- **Tasks run at the same time unless one names another in `after`.** The order rules are in `order.ts`, without side effects.
+- **A failed part does not stop the request.** The manager hears about it and may hand it out again. What depended on it is cancelled. If the user stopped a part, the manager waits for the user.
+- **A question ends the agent's run.** The answer starts the next one. The user may answer hours later, and after a restart. Keeping the tool call open would not survive either.
+- **Work done before a question stays on the task's branch** until the task is finished, so the project folder never holds half an answer.
+- **Who may ask:** nobody at "Fully automatic" (the tool is not offered), about choices that shape the project at "Big decisions", about every visible choice at "Every step". At the last level the user also starts each part. The manager's check starts by itself, because it belongs to what the user already started.
+- **Handed-on work that clashes is combined once without asking.** Parallel teammates clash often, and the user may be away. A clash in a task the user gave directly still waits for the user.
+- **Going back adds a commit and a checkpoint.** It can be undone the same way. The user's unsaved changes become a checkpoint first. It is refused while a task runs, or when a file that git ignores would be replaced.
+- **The team is told when the user goes back**, because agents remember the files as they were.
+- **"Use this team" suggests a manager, a coder and a designer** from what is connected. OpenCode's free models are only suggested when nothing else is connected, because some of them learn from the project.
+- **`request_review` is left out.** The manager reviews every request, and an agent can hand a teammate a task to check something.
+
+- **An agent without any sign of life for 15 minutes is stopped**, so a hanging program cannot block a request while the user is away. Its work is kept and the manager is told. The limit is long because a free model was seen writing for minutes without a word.
+
+### Checked with real agents (2026-12-20)
+
+- Claude Code as manager and coder, Antigravity as writer, asked in Turkish: the manager asked one question with four options, continued with the answer, put the two parts in order, then tested the finished game's code itself. 106 seconds.
+- Codex on a free ChatGPT account: one small task with a message to a teammate, 26 seconds.
+- Three OpenCode agents on free models: the manager split a one-sentence request and agreed on a data format between the parts. After the app was cut off in the middle and opened again, the unfinished part could be continued.
+
+### Known gaps
+
+- The plan to have work reviewed by a different provider is not enforced. It happens when the manager runs on another program than the coder.
+- The app shows questions in its window only. There is no notification on a phone.

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { devNull } from 'node:os'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { UserError } from './types'
 
@@ -156,6 +156,24 @@ export async function catchUp(worktree: string, commit: string): Promise<boolean
     if ((await git(worktree, 'ls-files', '--unmerged')) !== '') return true
     throw error
   }
+}
+
+/**
+ * Makes the folder look like it did at `commit`, as a new commit on top. Nothing is
+ * lost, so this can be undone the same way. The folder must have no unsaved changes.
+ * Returns null when it already looks like that.
+ */
+export async function restore(dir: string, commit: string, message: string): Promise<string | null> {
+  const files = async (...args: string[]) => (await git(dir, ...args)).split('\0').filter(Boolean)
+  if ((await files('diff', '--name-only', '-z', 'HEAD', commit)).length === 0) return null
+  // Git would silently replace a file it ignores, such as one with the user's passwords.
+  const tracked = new Set((await files('ls-files', '-z')).map((f) => f.toLowerCase()))
+  const inTheWay = (await files('diff', '--no-renames', '--diff-filter=A', '--name-only', '-z', 'HEAD', commit))
+    .find((f) => existsSync(join(dir, f)) && !tracked.has(f.toLowerCase()))
+  if (inTheWay) throw new UserError(`The file “${inTheWay}” is in the way. Move it out of the project folder, then try again.`)
+  await git(dir, ...OURS, 'read-tree', '-m', '-u', 'HEAD', commit)
+  await git(dir, ...OURS, 'commit', '--quiet', '-m', message)
+  return git(dir, 'rev-parse', 'HEAD')
 }
 
 export async function hasConflictMarkers(dir: string): Promise<boolean> {

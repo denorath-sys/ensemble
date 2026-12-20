@@ -13,6 +13,7 @@ export function describeTeamTool(tool: string, input: Json): string {
     case 'read_messages': return 'Reading messages'
     case 'list_tasks': return 'Looking at the team’s tasks'
     case 'hand_off_task': return `Handing a task to ${to}`
+    case 'ask_user': return 'Asking you something'
     default: return 'Using the team’s tools'
   }
 }

@@ -34,6 +34,7 @@ await appTest('agent', async ({ launch, shot, chooseFolder, work, dataDir }) => 
   await button('Connect Claude Code').click()
   await button('Open the page again').click()
   await shot('agent-1-connecting')
+  for (let i = 0; i < 40 && !(await app.evaluate(() => globalThis.opened)); i++) await page.waitForTimeout(50)
   assert.match(await app.evaluate(() => globalThis.opened), /^https:\/\/claude\.ai\//)
   await page.getByRole('article', { name: 'Claude Code setup' }).getByText('✓ Connected').waitFor()
   await addAgent('Claude Code', 'Coder')

@@ -136,7 +136,14 @@ export const MIGRATIONS: readonly string[] = [
   // Milestone 3: a removed agent stays in the history of its tasks.
   'ALTER TABLE agents ADD COLUMN removed_at INTEGER;',
   // Milestone 4: the last message an agent has seen.
-  'ALTER TABLE agents ADD COLUMN read_up_to INTEGER NOT NULL DEFAULT 0;'
+  'ALTER TABLE agents ADD COLUMN read_up_to INTEGER NOT NULL DEFAULT 0;',
+  // Milestone 5: tasks that must be done first (a JSON array of ids), and questions that belong to a task.
+  `
+  ALTER TABLE tasks ADD COLUMN needs TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE approvals ADD COLUMN task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE;
+  -- 1 once the agent has read the answer.
+  ALTER TABLE approvals ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
+  `
 ]
 
 export function openDatabase(file: string): DatabaseSync {

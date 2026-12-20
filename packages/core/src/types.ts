@@ -62,6 +62,8 @@ export interface AgentCard {
   id: string
   adapter: string
   role: string
+  /** Splits up requests, hands the parts out, and checks the result. One per team at most. */
+  isManager: boolean
   status: AgentStatus
   /** Latest run, oldest entry first. */
   activity: Activity[]
@@ -71,6 +73,7 @@ export interface AddAgentInput {
   projectId: string
   adapter: string
   role: string
+  manager?: boolean
 }
 
 export interface Task {
@@ -86,14 +89,29 @@ export interface Task {
   canContinue: boolean
   /** The role of the agent that handed this task on. Null when the user gave it. */
   from: string | null
-  /** Why a task has not started: the one before it, the user's OK, or a free agent. */
-  waitsFor: 'previous' | 'user' | 'agent' | null
+  /** The user's request this task belongs to. Its own id when the user gave it. */
+  requestId: string
+  /** What a task waits for: one before it, the user's OK or answer, a free agent, or the rest of the team. */
+  waitsFor: 'previous' | 'user' | 'answer' | 'agent' | 'team' | null
+  /** The title of another task that must be done first. */
+  after: string | null
+  createdAt: number
+}
+
+/** Something an agent wants the user to decide. */
+export interface Question {
+  id: string
+  taskId: string
+  agentRole: string
+  text: string
+  options: string[]
   createdAt: number
 }
 
 /** One agent telling another something. */
 export interface Message {
   id: number
+  /** Null means the user. */
   from: string | null
   /** Null means everyone. */
   to: string | null
@@ -104,6 +122,8 @@ export interface Message {
 export interface Team {
   agents: AgentCard[]
   tasks: Task[]
+  /** Not answered yet, oldest first. */
+  questions: Question[]
   /** The latest ones, oldest first. */
   messages: Message[]
 }

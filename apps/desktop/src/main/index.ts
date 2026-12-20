@@ -63,6 +63,11 @@ function createApi(store: ProjectStore, runner: TaskRunner, setups: Setups): Ens
     },
     stopTask: async (id) => runner.stopTask(id),
     cancelTask: async (id) => runner.cancelTask(id),
+    answerQuestion: async (id, answer) => runner.answerQuestion(id, answer),
+    goBack: async (projectId, checkpointId) => {
+      await runner.goBack(projectId, checkpointId)
+      return store.get(projectId)
+    },
     getSetups: (recheck) => setups.list(recheck),
     installAgent: (id) => setups.install(id),
     signIn: (id) => setups.signIn(id),

@@ -17,7 +17,7 @@ beforeEach(() => {
   writeFileSync(join(workdir, 'agy-signed-in'), '') // Read by the stand-in.
   server = new TeamServer<string>({
     postMessage: async (who, { to }) => `${who} wrote to ${to}`,
-    readMessages: async () => '', listTasks: async () => '', handOffTask: async () => ''
+    readMessages: async () => '', listTasks: async () => '', handOffTask: async () => '', askUser: async () => ''
   })
 })
 afterEach(async () => { await server.close(); rmSync(workdir, { recursive: true, force: true }) })
@@ -49,6 +49,7 @@ it('allows only the team’s own tool server', () => {
 it('describes team tools in plain words', () => {
   const tool = (update: object) => parseTool({ toolCallId: 'x', status: 'in_progress', ...update }, new Set(), '/w').map((e) => 'summary' in e && e.summary)
   expect(tool({ name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool', rawInput: { ServerName: 'ensemble', ToolName: 'hand_off_task', Arguments: { to: 'Writer' } } })).toEqual(['Handing a task to Writer'])
+  expect(tool({ name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool', rawInput: { ServerName: 'ensemble', ToolName: 'ask_user', Arguments: { question: 'Which colour?' } } })).toEqual(['Asking you something'])
   expect(tool({ name: 'read_file', kind: 'read', locations: [{ path: '/h/.gemini/antigravity-cli/mcp/ensemble/post_message.json' }] })).toEqual([])
   expect(tool({ kind: 'other', title: 'execute', rawInput: { code: 'return await tools.ensemble.post_message({ to: "Writer", text: "hi" })' } })).toEqual(['Writing to Writer'])
   expect(tool({ kind: 'other', title: 'execute', rawInput: { code: 'return await search({})' } })).toEqual(['Looking up its tools'])

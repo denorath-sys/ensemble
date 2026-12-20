@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import type { AgentSetup } from '../../api'
 import { api } from './api'
 
+const MANAGER = 'Manager'
 const ROLES = ['Coder', 'Designer', 'Writer', 'Tester', 'Reviewer']
 
 interface Props {
@@ -10,22 +11,24 @@ interface Props {
   choices: AgentSetup[]
   /** Roles already in the team. */
   taken: string[]
+  hasManager: boolean
   run: (work: () => Promise<void>) => Promise<void>
 }
 
-export function AddAgent({ projectId, choices, taken, run }: Props) {
+export function AddAgent({ projectId, choices, taken, hasManager, run }: Props) {
   const [adapter, setAdapter] = useState('')
   const [role, setRole] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const free = ROLES.filter((r) => !taken.some((t) => t.toLowerCase() === r.toLowerCase()))
+  const free = [...ROLES, ...(hasManager ? [] : [MANAGER])].filter((r) => !taken.some((t) => t.toLowerCase() === r.toLowerCase()))
   const chosen = choices.some((c) => c.id === adapter) ? adapter : choices[0]!.id
   const name = role ?? free[0] ?? ''
+  const manager = !hasManager && name.trim().toLowerCase() === MANAGER.toLowerCase()
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
     setBusy(true)
     void run(async () => {
-      await api.addAgent({ projectId, adapter: chosen, role: name })
+      await api.addAgent({ projectId, adapter: chosen, role: name, manager })
       setRole(null)
     }).finally(() => setBusy(false))
   }
@@ -43,6 +46,7 @@ export function AddAgent({ projectId, choices, taken, run }: Props) {
         <datalist id="roles">{free.map((r) => <option key={r} value={r} />)}</datalist>
         <button disabled={busy || !name.trim()}>Add to team</button>
       </div>
+      {manager && <p className="hint">Splits up what you ask for, gives each part to the right agent, and checks the result.</p>}
     </form>
   )
 }

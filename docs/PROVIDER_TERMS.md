@@ -7,7 +7,7 @@ Rules for using a personal subscription through another app change often. This i
 | Anthropic (Claude Code) | A product may run the unmodified binary under the Commercial Terms, if each user signs in with their own account. No Claude.ai login in our UI, no handling of tokens, no removing a sign-in method, no Claude name or logo in our branding. | https://code.claude.com/docs/en/legal-and-compliance |
 | Anthropic (plan limits) | `claude -p` draws from the user's plan limits. A planned change is paused, not cancelled. | https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan |
 | OpenAI (Codex) | App-server sign-in may continue in local and open-source apps. It "has never been permitted for commercial or hosted services". | https://learn.chatgpt.com/docs/app-server (Auth endpoints) |
-| OpenAI (plans) | The pricing page lists Codex in the CLI from Plus upwards. Free and Go mention only the desktop app. | https://learn.chatgpt.com/docs/pricing |
+| OpenAI (plans) | The pricing page lists Codex in the CLI from Plus upwards. Free and Go mention only the desktop app. A free account worked on 2026-12-20, but do not promise that. | https://learn.chatgpt.com/docs/pricing |
 | OpenCode (free models) | Free chat models "require OpenCode", so they are only used through it. Offers are for a limited time, and some providers use the data to improve their models. Full terms still to be read. | https://opencode.ai/docs/zen/ |
 | Google (Antigravity CLI) | Running the unmodified CLI through a third-party UI, ACP or headless mode is permitted. Using its tokens elsewhere, or using it as a raw model proxy, is not. | https://antigravity.google/terms/ |
 

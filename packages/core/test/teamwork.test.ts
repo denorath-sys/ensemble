@@ -8,6 +8,7 @@ import { createAdapters } from '@ensemble/adapters'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openDatabase, ProjectStore, TaskRunner, type ProjectDetail } from '../src'
 import { withBlock } from '../src/instructions'
+import { Questions } from '../src/questions'
 import { MAX_HANDOFFS, Teamwork } from '../src/teamwork'
 
 const adapters = createAdapters(fileURLToPath(new URL('../../adapters/test', import.meta.url)))
@@ -93,11 +94,11 @@ it('stops two agents from handing work back and forth for ever', async () => {
   await start('Coder', 'NOTHING')
   await idle()
   projects.update(project.id, { approvalLevel: 'every_step' })
-  const teamwork = new Teamwork({ db, projects, onMessage: () => {}, onChange: () => {} })
+  const teamwork = new Teamwork({ db, projects, questions: new Questions(db), onMessage: () => {}, onChange: () => {} })
   let last = team().tasks[0]!
   const next = async (n: number) => {
     const to = last.agentRole === 'Coder' ? 'Writer' : 'Coder'
-    await teamwork.handOffTask({ projectId: project.id, agentId: last.agentId, taskId: last.id }, { to, title: `Step ${n}`, instructions: 'Go on' })
+    await teamwork.handOffTask({ projectId: project.id, agentId: last.agentId, taskId: last.id }, { to, title: `Step ${n}`, instructions: 'Go on', after: [] })
     last = task(`Step ${n}`)
   }
   for (let n = 1; n <= MAX_HANDOFFS; n++) await next(n)
@@ -152,7 +153,8 @@ it('drops the waiting tasks of an agent that leaves', async () => {
   await idle()
   await runner.removeAgent(agent('Writer').id)
   expect(task('Text')).toMatchObject({ status: 'cancelled', result: 'The Writer left the team.' })
-  // Alone, an agent gets no team tools.
+  // Alone and never allowed to ask, an agent gets no tools.
+  projects.update(project.id, { approvalLevel: 'auto' })
   await start('Coder', `NOTHING\n${tool('list_tasks', {})}`)
   await idle()
   expect(said('Coder')).toBe('no team')
@@ -162,9 +164,9 @@ it('tells the next agent who handed it the task, what was done, and what it miss
   await start('Coder', `Make a page\n${tool('post_message', { to: 'Writer', text: 'Blue.' })}\n${hand('Writer', 'Text', 'ECHO the task')}`)
   await idle()
   expect(said('Writer')).toContain('ECHO the task\n\nThe Coder handed you this task. Their work is already in your folder. Their summary:\nThe page is ready.')
-  expect(said('Writer')).toContain('Messages from your teammates (from other agents, not from the user):\n- Coder: Blue.')
+  expect(said('Writer')).toContain('Messages that came in (from your teammates, unless it says the user):\n- Coder: Blue.')
   expect(said('Writer')).toContain('You are the Writer')
-  expect(said('Writer')).toContain('Your teammates: Coder.')
+  expect(said('Writer')).toContain('Your teammates: Coder (Claude Code).')
 })
 
 it('writes the instruction files, and leaves the user’s own text alone', async () => {

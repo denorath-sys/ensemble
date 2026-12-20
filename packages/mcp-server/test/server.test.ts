@@ -11,7 +11,7 @@ const tools: TeamTools<string> = {
     if (message.to === 'Bug') throw new Error('secret detail')
     return record('post')(who, message)
   },
-  readMessages: record('read'), listTasks: record('list'), handOffTask: record('hand')
+  readMessages: record('read'), listTasks: record('list'), handOffTask: record('hand'), askUser: record('ask')
 }
 let server: TeamServer<string>
 beforeEach(() => { calls.length = 0; server = new TeamServer(tools) })
@@ -29,15 +29,23 @@ const call = async (client: Client, name: string, args = {}) => {
 
 it('offers the team tools and knows who is asking', async () => {
   const [coder, writer] = [await connect(await server.admit('coder')), await connect(await server.admit('writer'))]
-  expect((await coder.listTools()).tools.map((t) => t.name)).toEqual(['post_message', 'read_messages', 'list_tasks', 'hand_off_task'])
+  expect((await coder.listTools()).tools.map((t) => t.name)).toEqual(['ask_user', 'post_message', 'read_messages', 'list_tasks', 'hand_off_task'])
   expect(await call(coder, 'post_message', { to: 'Writer', text: ' hi ' })).toEqual({ text: 'post ok', isError: false })
   await call(writer, 'read_messages')
   await call(writer, 'list_tasks')
   await call(coder, 'hand_off_task', { to: 'Writer', title: 'Text', instructions: 'Write it' })
+  await call(coder, 'ask_user', { question: 'Which colour?', options: ['Red', 'Blue'] })
   expect(calls).toEqual([
     ['post', 'coder', { to: 'Writer', text: 'hi' }], ['read', 'writer'], ['list', 'writer'],
-    ['hand', 'coder', { to: 'Writer', title: 'Text', instructions: 'Write it' }]
+    ['hand', 'coder', { to: 'Writer', title: 'Text', instructions: 'Write it', after: [] }],
+    ['ask', 'coder', { question: 'Which colour?', options: ['Red', 'Blue'] }]
   ])
+})
+
+it('offers only what an agent can use', async () => {
+  const names = async (team: boolean, ask: boolean) => (await (await connect(await server.admit('x', { team, ask }))).listTools()).tools.map((t) => t.name)
+  expect(await names(false, true)).toEqual(['ask_user'])
+  expect(await names(true, false)).not.toContain('ask_user')
 })
 
 it('explains a refusal, and hides what went wrong inside', async () => {

@@ -3,7 +3,7 @@ import type { ApprovalLevel } from '@ensemble/core/types'
 const LEVELS: { value: ApprovalLevel; label: string; hint: string }[] = [
   { value: 'auto', label: 'Fully automatic', hint: 'The team works to the end without asking.' },
   { value: 'big_decisions', label: 'Big decisions', hint: 'You are asked when a choice shapes the project.' },
-  { value: 'every_step', label: 'Every step', hint: 'Nothing happens until you agree.' }
+  { value: 'every_step', label: 'Every step', hint: 'You start each part, and are asked about every visible choice.' }
 ]
 
 interface Props {

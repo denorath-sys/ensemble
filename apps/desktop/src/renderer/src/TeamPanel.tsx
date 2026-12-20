@@ -1,11 +1,14 @@
 import type { AgentEvent } from '@ensemble/adapters/types'
-import type { Activity, AgentCard, AgentStatus, Message, ProjectDetail, Task, TaskStatus, Team } from '@ensemble/core/types'
+import type { Activity, AgentCard, AgentStatus, Message, ProjectDetail, Team } from '@ensemble/core/types'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { AgentSetup } from '../../api'
 import { api, messageOf, onChange } from './api'
 import { AddAgent } from './AddAgent'
 import { Dialog } from './Dialog'
+import { Questions } from './Questions'
 import { SetupCard } from './SetupCard'
+import { suggestTeam } from './suggestTeam'
+import { Tasks } from './Tasks'
 
 interface Props {
   project: ProjectDetail
@@ -18,14 +21,11 @@ interface Props {
 const AGENT_STATUS: Record<AgentStatus, string> = {
   idle: 'Ready', working: 'Working', waiting: 'Waiting for you', stopped: 'Stopped', error: 'Needs attention'
 }
-const TASK_STATUS: Record<TaskStatus, string> = {
-  todo: 'Waiting', in_progress: 'In progress', in_review: 'In review', done: 'Done', blocked: 'Not finished', cancelled: 'Cancelled'
-}
 
 export function TeamPanel({ project, onError, onMerged, children }: Props) {
   const [team, setTeam] = useState<Team | null>(null)
   const [setups, setSetups] = useState<AgentSetup[] | null>(null)
-  const [prompt, setPrompt] = useState('')
+  const [prompt, setPrompt] = useState<string | null>(null)
   const [chosen, setChosen] = useState('')
   const [removing, setRemoving] = useState<AgentCard | null>(null)
   const [asking, setAsking] = useState(false)
@@ -64,17 +64,29 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
   const nameOf = (adapter: string) => setups.find((s) => s.id === adapter)?.name ?? adapter
   const connected = setups.filter((s) => isReady(s.id) && !s.busy)
   const others = setups.filter((s) => !connected.includes(s))
-  // The chosen agent, or the first one that is free.
-  const agent = team.agents.find((a) => a.id === chosen) ?? team.agents.find((a) => a.status !== 'working') ?? team.agents[0]
+  // The chosen agent, or the manager, or the first one that is free.
+  const manager = team.agents.find((a) => a.isManager)
+  const agent = team.agents.find((a) => a.id === chosen) ?? manager ?? team.agents.find((a) => a.status !== 'working') ?? team.agents[0]
   const canWork = (a: AgentCard | undefined) => a !== undefined && a.status !== 'working' && isReady(a.adapter)
+
+  // The goal is the obvious first request to a manager.
+  const request = prompt ?? (manager && team.tasks.length === 0 ? project.goal : '')
+  const suggested = suggestTeam(connected.map((s) => s.id))
 
   const start = async (saveChanges: boolean) => {
     if (!agent) return
     setBusy(true)
     await run(async () => {
-      const result = await api.startTask({ agentId: agent.id, prompt, saveChanges })
+      const result = await api.startTask({ agentId: agent.id, prompt: request, saveChanges })
       setAsking(result.status === 'needs_save')
-      if (result.status === 'started') { setPrompt(''); setChosen('') }
+      if (result.status === 'started') { setPrompt(null); setChosen('') }
+    })
+    setBusy(false)
+  }
+  const addSuggested = async () => {
+    setBusy(true)
+    await run(async () => {
+      for (const member of suggested) await api.addAgent({ projectId: project.id, ...member })
     })
     setBusy(false)
   }
@@ -88,15 +100,25 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
 
   return (
     <div className="columns">
+      {team.questions.length > 0 && <Questions questions={team.questions} run={run} />}
       <section>
         <h3>Team</h3>
         {team.agents.length === 0 && <p className="empty">Nobody in the team yet.</p>}
+        {team.agents.length === 0 && suggested.length > 0 && (
+          <div className="agent">
+            <p>The manager splits up what you ask for, gives each part to the right agent, and checks the result.</p>
+            <ul className="suggested">
+              {suggested.map((m) => <li key={m.role}><strong>{m.role}</strong> <span className="hint">{nameOf(m.adapter)}</span></li>)}
+            </ul>
+            <div className="row"><button className="primary" disabled={busy} onClick={addSuggested}>Use this team</button></div>
+          </div>
+        )}
         {team.agents.map((a) => (
           <AgentView key={a.id} agent={a} name={nameOf(a.adapter)} onRemove={() => setRemoving(a)} />
         ))}
         {agent && !project.missing && (
           <form className="field" onSubmit={submit}>
-            <label htmlFor="task"><strong>Give a task</strong></label>
+            <label htmlFor="task"><strong>{agent.isManager ? 'What should the team do?' : 'Give a task'}</strong></label>
             {team.agents.length > 1 && (
               <div className="row">
                 <label htmlFor="who">To</label>
@@ -105,16 +127,16 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
                 </select>
               </div>
             )}
-            <textarea id="task" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Make a start screen with a Play button" />
+            <textarea id="task" rows={3} value={request} onChange={(e) => setPrompt(e.target.value)}
+              placeholder={agent.isManager ? 'A dice game for two players, on one page' : 'Make a start screen with a Play button'} />
             <div className="row">
-              <button className="primary" disabled={busy || !canWork(agent) || !prompt.trim()}>Start task</button>
+              <button className="primary" disabled={busy || !canWork(agent) || !request.trim()}>{agent.isManager ? 'Start' : 'Start task'}</button>
               {agent.status === 'working' && <span className="hint">The {agent.role} is busy. Others can still start.</span>}
               {!isReady(agent.adapter) && <span className="hint">Connect {nameOf(agent.adapter)} below first.</span>}
             </div>
           </form>
         )}
-        {connected.length > 0 && <AddAgent projectId={project.id} choices={connected} taken={team.agents.map((a) => a.role)} run={run} />}
+        {connected.length > 0 && <AddAgent projectId={project.id} choices={connected} taken={team.agents.map((a) => a.role)} hasManager={manager !== undefined} run={run} />}
 
         {connected.length > 0 && <h3>Connected</h3>}
         {connected.map((s) => <SetupCard key={s.id} setup={s} onError={onError} />)}
@@ -125,10 +147,7 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
       <div className="side">
         <section>
           <h3>Tasks</h3>
-          {team.tasks.length === 0 && <p className="empty">No tasks yet.</p>}
-          <ul className="tasks">
-            {team.tasks.map((t) => <TaskView key={t.id} task={t} canStart={canWork(team.agents.find((a) => a.id === t.agentId))} run={run} />)}
-          </ul>
+          <Tasks tasks={team.tasks} canStart={(t) => canWork(team.agents.find((a) => a.id === t.agentId))} run={run} />
         </section>
         {team.messages.length > 0 && (
           <section>
@@ -153,29 +172,6 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
         </Dialog>
       )}
     </div>
-  )
-}
-
-function TaskView({ task, canStart, run }: { task: Task; canStart: boolean; run: (work: () => Promise<void>) => Promise<void> }) {
-  return (
-    <li>
-      <strong>{task.title}</strong>
-      <span className="hint">{task.agentRole}{task.from && `, from the ${task.from}`}</span>
-      <span className={`status ${task.status === 'in_progress' ? 'working' : task.status === 'blocked' ? 'error-text' : ''}`}>
-        {task.waitsFor === 'previous' ? `Starts after the ${task.from}’s task is done`
-          : task.waitsFor === 'user' ? 'Waiting for your OK'
-            : task.waitsFor === 'agent' ? 'Next in line' : TASK_STATUS[task.status]}
-      </span>
-      {task.result && <span className="result">{task.result}</span>}
-      {task.status === 'in_progress' && <button onClick={() => run(() => api.stopTask(task.id))}>Stop</button>}
-      {task.canContinue && <button disabled={!canStart} onClick={() => run(() => api.continueTask(task.id))}>Continue</button>}
-      {task.status === 'todo' && (
-        <span className="row">
-          <button disabled={!canStart} onClick={() => run(() => api.continueTask(task.id))}>Start now</button>
-          <button className="quiet" onClick={() => run(() => api.cancelTask(task.id))}>Cancel task</button>
-        </span>
-      )}
-    </li>
   )
 }
 
@@ -205,7 +201,7 @@ function AgentView({ agent, name, onRemove }: { agent: AgentCard; name: string; 
     <article className="agent" aria-label={`${agent.role}, ${name}`}>
       <div className="between">
         <span><strong>{agent.role}</strong> <span className="hint">{name}</span></span>
-        <span className={`status ${agent.status === 'working' ? 'working' : agent.status === 'error' ? 'error-text' : ''}`}>
+        <span className={`status ${agent.status === 'working' ? 'working' : agent.status === 'error' ? 'error-text' : agent.status === 'waiting' ? 'asks' : ''}`}>
           {AGENT_STATUS[agent.status]}
         </span>
       </div>

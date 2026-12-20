@@ -7,10 +7,13 @@ import type { AgentAdapter, AgentEvent, AgentRun, RunResult } from '@ensemble/ad
 import { TeamServer } from '@ensemble/mcp-server'
 import {
   catchUp, commitAll, excludeSecrets, gitDir, hasChanges, hasConflictMarkers, headCommit, mergeBranch,
-  removeWorktree, retireBranch, useWorktree
+  removeWorktree, restore, retireBranch, useWorktree
 } from './git'
 import { instructionsFor, writeTeamFiles, type Teammate } from './instructions'
+import { Order, type Step } from './order'
 import type { ProjectStore } from './projects'
+import { passedOn, promptFor, type Report } from './prompts'
+import { Questions } from './questions'
 import { branchOf, Teamwork, type Member } from './teamwork'
 import {
   UserError,
@@ -18,13 +21,19 @@ import {
   type Task, type TaskStatus, type Team
 } from './types'
 
-interface AgentRow { id: string; project_id: string; adapter: string; role: string; status: AgentCard['status']; worktree_path: string; removed_at: number | null }
+interface AgentRow { id: string; project_id: string; adapter: string; role: string; status: AgentCard['status']; worktree_path: string; is_manager: 0 | 1; removed_at: number | null }
 interface TaskRow {
   id: string; project_id: string; title: string; description: string; status: TaskStatus
   assignee_id: string; result: string | null; branch: string; created_at: number; external_id: string | null
-  agent_role: string; agent_removed: number | null; parent_id: string | null; parent_status: TaskStatus | null
+  agent_role: string; agent_removed: number | null; parent_id: string | null; needs: string
   parent_role: string | null; parent_result: string | null; approval_level: ApprovalLevel
+  /** How the latest run ended. */
+  session_status: string | null
+  /** Questions without an answer, and answers the agent has not read. */
+  asked: number; answered: number
 }
+/** A task together with what the order of the tasks depends on. */
+type TaskStep = Step & { row: TaskRow }
 
 interface Options {
   db: DatabaseSync
@@ -34,6 +43,8 @@ interface Options {
   worktreeRoot: string
   /** Called whenever something about a project's team changed. */
   onChange: (projectId: string) => void
+  /** How long an agent may go without any sign of life, in milliseconds. */
+  quietLimit?: number
 }
 
 interface Job {
@@ -47,6 +58,8 @@ interface Job {
 const ACTIVITY_LIMIT = 200
 /** More would drain the plans and slow the computer down. */
 const MAX_WORKING = 4
+/** Slow models can write one long file for minutes without a word. */
+const QUIET_LIMIT = 15 * 60_000
 const INTERRUPTED = 'Ensemble was closed while this was running.'
 
 /** Gives tasks to agents, records what they do, and brings finished work into the project. */
@@ -56,6 +69,7 @@ export class TaskRunner {
   private readonly active = new Map<string, Job>()
   /** The last git operation of each project. They take turns. */
   private readonly turns = new Map<string, Promise<unknown>>()
+  private readonly questions: Questions
   private readonly teamwork: Teamwork
   private readonly server: TeamServer<Member>
   /** Tasks that were next when the app closed. Opening the app must not start work by itself. */
@@ -64,8 +78,9 @@ export class TaskRunner {
 
   constructor(options: Options) {
     this.o = options
+    this.questions = new Questions(options.db)
     this.teamwork = new Teamwork({
-      db: options.db, projects: options.projects, onChange: options.onChange,
+      db: options.db, projects: options.projects, questions: this.questions, onChange: options.onChange,
       onMessage: (projectId) => {
         for (const [agentId, job] of this.active) if (job.projectId === projectId) void this.passOn(agentId, job)
       }
@@ -79,27 +94,33 @@ export class TaskRunner {
   team(projectId: string): Team {
     const { db } = this.o
     const agents = db.prepare('SELECT * FROM agents WHERE project_id = ? AND removed_at IS NULL ORDER BY created_at, rowid').all(projectId) as unknown as AgentRow[]
-    const tasks = db.prepare(`${TASK_QUERY} WHERE t.project_id = ? ORDER BY t.created_at DESC, t.rowid DESC`).all(projectId) as unknown as TaskRow[]
+    const { steps, order } = this.plan(projectId)
+    const asking = new Set(steps.filter((s) => s.row.asked > 0).map((s) => s.row.assignee_id))
     return {
-      agents: agents.map((a) => ({ id: a.id, adapter: a.adapter, role: a.role, status: a.status, activity: this.activity(a.id) })),
-      tasks: tasks.map((t) => toTask(t, this.held.has(t.id))),
+      agents: agents.map((a) => ({
+        id: a.id, adapter: a.adapter, role: a.role, isManager: a.is_manager === 1,
+        status: a.status !== 'working' && asking.has(a.id) ? 'waiting' : a.status, activity: this.activity(a.id)
+      })),
+      tasks: steps.map((s) => this.view(s, order)).reverse(),
+      questions: this.questions.open(projectId),
       messages: this.teamwork.messages(projectId)
     }
   }
 
-  addAgent({ projectId, adapter, role }: AddAgentInput): void {
+  addAgent({ projectId, adapter, role, manager = false }: AddAgentInput): void {
     const name = role.trim()
     if (!name) throw new UserError('Give the agent a role, such as Coder.')
     if (name.length > 40) throw new UserError('Keep the role under 40 characters.')
     if (!this.o.adapters.some((a) => a.id === adapter)) throw new UserError('Choose an agent first.')
     this.o.projects.get(projectId)
-    const taken = this.team(projectId).agents.some((a) => a.role.toLowerCase() === name.toLowerCase())
-    if (taken) throw new UserError(`There is already a ${name} in this team.`)
+    const { agents } = this.team(projectId)
+    if (manager && agents.some((a) => a.isManager)) throw new UserError('This team already has a manager.')
+    if (agents.some((a) => a.role.toLowerCase() === name.toLowerCase())) throw new UserError(`There is already a ${name} in this team.`)
     const id = randomUUID()
     this.o.db
-      .prepare(`INSERT INTO agents (id, project_id, adapter, role, worktree_path, created_at, read_up_to)
-                VALUES (?,?,?,?,?,?, (SELECT COALESCE(MAX(id), 0) FROM messages))`)
-      .run(id, projectId, adapter, name, join(this.o.worktreeRoot, projectId, id), Date.now())
+      .prepare(`INSERT INTO agents (id, project_id, adapter, role, is_manager, worktree_path, created_at, read_up_to)
+                VALUES (?,?,?,?,?,?,?, (SELECT COALESCE(MAX(id), 0) FROM messages))`)
+      .run(id, projectId, adapter, name, manager ? 1 : 0, join(this.o.worktreeRoot, projectId, id), Date.now())
     this.o.onChange(projectId)
   }
 
@@ -114,9 +135,13 @@ export class TaskRunner {
         await removeWorktree(project.path, agent.worktree_path)
       })
     }
-    this.o.db.prepare('UPDATE agents SET removed_at = ? WHERE id = ?').run(Date.now(), agentId)
-    this.o.db.prepare("UPDATE tasks SET status = 'cancelled', result = ?, updated_at = ? WHERE assignee_id = ? AND status = 'todo'")
-      .run(`The ${agent.role} left the team.`, Date.now(), agentId)
+    this.o.db.prepare('UPDATE agents SET removed_at = ?, is_manager = 0 WHERE id = ?').run(Date.now(), agentId)
+    const { steps, order } = this.plan(project.id)
+    for (const step of steps.filter((s) => s.row.assignee_id === agentId)) {
+      this.questions.drop(step.id)
+      if (step.status === 'todo' || step.status === 'in_review') this.cancel(step, order, `The ${agent.role} left the team.`)
+    }
+    this.startWaiting() // The manager may have waited for one of these.
     this.o.onChange(project.id)
   }
 
@@ -147,35 +172,92 @@ export class TaskRunner {
   /** Picks up a stopped, interrupted or failed task where it was left, or starts a waiting one right away. */
   async continueTask(taskId: string): Promise<void> {
     const task = this.task(taskId)
-    if (task.status !== 'todo' && !toTask(task).canContinue) throw new UserError('This task cannot be continued.')
+    const { order } = this.plan(task.project_id)
+    if (task.status !== 'todo' && !this.view(toStep(task), order).canContinue) throw new UserError('This task cannot be continued.')
     const agent = this.agent(task.assignee_id)
     this.launch(this.ready(agent), agent, task)
   }
 
-  /** Drops a task that has not started. */
+  /** Drops a task that is waiting or not finished, and what would have followed on it. Its work so far stays on its branch. */
   cancelTask(taskId: string): void {
     const task = this.task(taskId)
-    if (task.status !== 'todo') throw new UserError('This task has already started.')
-    this.setTask(taskId, 'cancelled', null)
+    if (task.status !== 'todo' && task.status !== 'blocked') throw new UserError('This task has already started.')
+    this.questions.drop(taskId)
+    this.cancel(toStep(task), this.plan(task.project_id).order, null)
+    this.startWaiting() // The manager may have waited for it.
     this.o.onChange(task.project_id)
   }
 
-  /** Starts every handed-on task whose turn has come and whose agent is free. */
-  startWaiting(): void {
-    const tasks = this.o.db.prepare(`${TASK_QUERY} WHERE t.status = 'todo' AND p.status = 'done' ORDER BY t.created_at, t.rowid`).all() as unknown as TaskRow[]
-    for (const task of tasks) {
-      if (this.closing || this.active.size >= MAX_WORKING) return
-      if (this.held.has(task.id) || task.approval_level === 'every_step' || this.active.has(task.assignee_id)) continue
+  /** Gives an agent the user's answer, and lets it go on as soon as it is free. */
+  answerQuestion(questionId: string, answer: string): void {
+    const task = this.task(this.questions.answer(questionId, answer))
+    const agent = this.agent(task.assignee_id)
+    const free = !this.closing && !this.active.has(agent.id) && this.active.size < MAX_WORKING
+    if (free && task.status === 'blocked' && task.asked === 0 && agent.removed_at === null) {
       const project = this.o.projects.get(task.project_id)
-      if (!project.missing) this.launch(project, this.agent(task.assignee_id), task)
+      if (!project.missing) this.launch(project, agent, task)
+    }
+    this.o.onChange(task.project_id)
+  }
+
+  /** Starts everything whose turn has come and whose agent is free. */
+  startWaiting(): void {
+    const open = this.o.db.prepare("SELECT DISTINCT project_id FROM tasks WHERE status IN ('todo','blocked','in_review')").all() as { project_id: string }[]
+    for (const { project_id: projectId } of open) {
+      const project = this.o.projects.get(projectId)
+      if (project.missing) continue
+      const { steps, order } = this.plan(projectId)
+      for (const step of steps) {
+        if (this.closing || this.active.size >= MAX_WORKING) return
+        if (!this.held.has(step.id) && !this.active.has(step.row.assignee_id) && isNext(step, order)) {
+          this.launch(project, this.agent(step.row.assignee_id), step.row)
+        }
+      }
     }
   }
 
+  /** Stops a task. For a request the team is working on, stops everything that belongs to it. */
   stopTask(taskId: string): void {
-    const job = [...this.active.values()].find((j) => j.taskId === taskId)
-    if (!job) return
-    job.stopped = true
-    job.run?.stop()
+    const task = this.task(taskId)
+    const stop = (id: string) => {
+      const job = [...this.active.values()].find((j) => j.taskId === id)
+      if (!job) return
+      job.stopped = true
+      job.run?.stop()
+    }
+    if (task.status === 'in_review') {
+      for (const step of this.plan(task.project_id).order.below(taskId)) {
+        this.questions.drop(step.id)
+        if (step.status === 'todo') this.setTask(step.id, 'cancelled', null)
+        if (step.status === 'in_review') this.setTask(step.id, 'blocked', STOPPED.message)
+        stop(step.id)
+      }
+      this.setTask(taskId, 'blocked', STOPPED.message)
+      this.o.onChange(task.project_id)
+    }
+    stop(taskId)
+  }
+
+  /** Makes the project look like it did at a checkpoint. This adds a checkpoint, so it can be undone. */
+  async goBack(projectId: string, checkpointId: string): Promise<void> {
+    const project = this.o.projects.get(projectId)
+    if (project.missing) throw new UserError('The project folder could not be found.')
+    const target = project.checkpoints.find((c) => c.id === checkpointId)
+    if (!target) throw new UserError('This checkpoint no longer exists.')
+    const idle = () => {
+      if (this.closing) throw new UserError('Ensemble is closing.')
+      if ([...this.active.values()].some((j) => j.projectId === projectId)) throw new UserError('Stop the running tasks first.')
+    }
+    idle()
+    await this.inTurn(projectId, async () => {
+      await this.saveUserChanges(project, true)
+      idle() // Something may have started meanwhile.
+      const label = `Back to “${target.label}”`
+      const commit = await restore(project.path, target.commitSha, label)
+      if (!commit) throw new UserError('The project already looks like that.')
+      this.o.projects.addCheckpoint(projectId, commit, label)
+      this.teamwork.tellEveryone(projectId, `I set the project to how it was at “${target.label}”. The files may differ from what you remember, so look at them again.`)
+    }).finally(() => this.o.onChange(projectId))
   }
 
   /** Takes a project off the list and clears the agents' copies. Unmerged work stays on its branch in the project. */
@@ -231,6 +313,14 @@ export class TaskRunner {
 
   private launch(project: ProjectDetail, agent: AgentRow, task: TaskRow): void {
     const job: Job = { projectId: project.id, taskId: task.id, run: null, stopped: false, finished: Promise.resolve() }
+    if (task.status === 'in_review') {
+      // The manager hands these out again if they still matter.
+      const { order } = this.plan(project.id)
+      for (const step of order.below(task.id)) {
+        if (step.status === 'todo' && !order.canMove(step)) this.setTask(step.id, 'cancelled', 'A task it needed was not finished.')
+      }
+    }
+    this.questions.drop(task.id)
     this.active.set(agent.id, job)
     this.held.delete(task.id)
     this.setTask(task.id, 'in_progress', null)
@@ -251,6 +341,17 @@ export class TaskRunner {
   }
 
   private async execute(project: ProjectDetail, agent: AgentRow, task: TaskRow, job: Job): Promise<void> {
+    let again = await this.attempt(project, agent, task, job, true)
+    while (again && !job.stopped) {
+      job.run = null
+      this.setTask(task.id, 'in_progress', null)
+      again = await this.attempt(project, agent, this.task(task.id), job, false)
+    }
+    if (again) this.setAgent(agent.id, 'stopped')
+  }
+
+  /** One run of the agent. Returns true when it should go on right away. */
+  private async attempt(project: ProjectDetail, agent: AgentRow, task: TaskRow, job: Job, first: boolean): Promise<boolean> {
     const adapter = this.o.adapters.find((a) => a.id === agent.adapter)
     if (!adapter) throw new UserError('This agent is not available in this version of Ensemble.')
     const worktree = agent.worktree_path
@@ -271,12 +372,14 @@ export class TaskRunner {
       .run(sessionId, agent.id, task.id, resume ?? null, Date.now())
 
     const unread = this.teamwork.takeUnread(agent.id, project.id)
-    const access = team.length > 1 ? await this.server.admit({ projectId: project.id, agentId: agent.id, taskId: task.id }) : null
+    const answers = this.questions.takeAnswers(task.id)
+    const offer = { team: team.length > 1, ask: project.approvalLevel !== 'auto' }
+    const access = offer.team || offer.ask ? await this.server.admit({ projectId: project.id, agentId: agent.id, taskId: task.id }, offer) : null
     const start = async (): Promise<RunResult> => {
       if (job.stopped) { unread?.undo(); return STOPPED }
       return this.follow(adapter.id, sessionId, agent, job, await adapter.start({
         workdir: worktree,
-        prompt: promptFor(task, unread?.text ?? null, clash),
+        prompt: this.promptFor(task, answers?.text ?? null, unread?.text ?? null, clash),
         instructions: instructionsFor(project, agent.role, team),
         // Git data is shared with the project folder, so only Ensemble may change it.
         protectedPaths: [await gitDir(project.path), join(worktree, '.git')],
@@ -284,30 +387,44 @@ export class TaskRunner {
         ...(resume ? { resume } : {})
       }))
     }
-    const result = await start().finally(() => { if (access) this.server.dismiss(access) })
+    let read = false
+    const result = await start().then((r) => { read = r.outcome === 'ok'; return r }).finally(() => {
+      if (access) this.server.dismiss(access)
+      if (!read) answers?.undo() // Told again when the task goes on.
+    })
 
     const sessionStatus = { ok: 'finished', failed: 'failed', stopped: 'stopped' }[result.outcome]
     this.o.db.prepare('UPDATE sessions SET status = ?, error = ?, ended_at = ? WHERE id = ?')
       .run(sessionStatus, result.outcome === 'ok' ? null : result.message, Date.now(), sessionId)
 
-    await this.inTurn(project.id, () => this.deliver(project, agent, task, result, clash))
+    return this.inTurn(project.id, () => this.deliver(project, agent, task, result, clash, first))
   }
 
-  /** Brings the work into the project, or keeps it on its branch when that is not possible. */
-  private async deliver(project: ProjectDetail, agent: AgentRow, task: TaskRow, result: RunResult, clash: boolean): Promise<void> {
+  /**
+   * Brings the work into the project, or keeps it on its branch when that is not possible.
+   * Returns true when the agent should go on right away.
+   */
+  private async deliver(project: ProjectDetail, agent: AgentRow, task: TaskRow, result: RunResult, clash: boolean, first: boolean): Promise<boolean> {
     const worktree = agent.worktree_path
     if (result.outcome !== 'ok') {
       await this.saveLeftovers(worktree)
       this.setTask(task.id, 'blocked', this.closing ? INTERRUPTED : result.message)
       this.setAgent(agent.id, result.outcome === 'stopped' ? 'stopped' : 'error')
-      return
+      return false
+    }
+    const { asked, answered } = this.task(task.id)
+    if (asked || answered) {
+      await this.saveLeftovers(worktree)
+      this.setTask(task.id, 'blocked', result.message)
+      if (asked) this.setAgent(agent.id, 'idle')
+      return asked === 0
     }
 
     if (clash && (await hasConflictMarkers(worktree))) {
       await this.saveLeftovers(worktree)
       this.setTask(task.id, 'blocked', 'Two versions of the same file could not be combined. The work is kept, and nothing in the project folder was changed.')
       this.setAgent(agent.id, 'idle')
-      return
+      return false
     }
     if (await hasChanges(worktree)) await commitAll(worktree, task.title)
     if ((await headCommit(worktree)) !== (await headCommit(project.path))) {
@@ -315,27 +432,34 @@ export class TaskRunner {
       if (!commit) {
         this.setTask(task.id, 'blocked',
           'The work is done, but it clashes with changes made in the project folder meanwhile. Nothing in the folder was changed. Choose Continue to let the agent combine both.')
+        // Teammates who work at the same time often clash, and nobody may be there to press a button.
+        if (first && task.parent_id) return true
         this.setAgent(agent.id, 'idle')
-        return
+        return false
       }
       this.o.projects.addCheckpoint(project.id, commit, task.title, { taskId: task.id, agentId: agent.id })
     }
     await retireBranch(worktree, task.branch)
-    this.setTask(task.id, 'done', result.message)
+    const { order } = this.plan(project.id)
+    const toCheck = agent.is_manager === 1 && order.below(task.id).some((s) => order.canMove(s))
+    this.setTask(task.id, toCheck ? 'in_review' : 'done', result.message)
     this.setAgent(agent.id, 'idle')
+    return false
   }
 
   /** Gives a working agent the messages that came in since it started. */
   private async passOn(agentId: string, job: Job): Promise<void> {
     if (!job.run) return
     const unread = this.teamwork.takeUnread(agentId, job.projectId)
-    if (unread && !(await job.run.send(`${MESSAGES}\n${unread.text}\n\n${KEEP_GOING}`))) unread.undo()
+    if (unread && !(await job.run.send(passedOn(unread.text)))) unread.undo()
   }
 
   private teammates(projectId: string): Teammate[] {
-    const rows = this.o.db.prepare('SELECT role, adapter FROM agents WHERE project_id = ? AND removed_at IS NULL ORDER BY created_at, rowid')
+    const rows = this.o.db.prepare('SELECT role, adapter, is_manager FROM agents WHERE project_id = ? AND removed_at IS NULL ORDER BY created_at, rowid')
       .all(projectId) as unknown as AgentRow[]
-    return rows.map(({ role, adapter }) => ({ role, program: this.o.adapters.find((a) => a.id === adapter)?.name ?? adapter }))
+    return rows.map(({ role, adapter, is_manager }) => ({
+      role, program: this.o.adapters.find((a) => a.id === adapter)?.name ?? adapter, isManager: is_manager === 1
+    }))
   }
 
   private async follow(adapterId: string, sessionId: string, agent: AgentRow, job: Job, run: AgentRun): Promise<RunResult> {
@@ -344,19 +468,28 @@ export class TaskRunner {
     void this.passOn(agent.id, job) // Something may have come in while it was starting.
     const insert = this.o.db.prepare('INSERT INTO events (session_id, type, payload, created_at) VALUES (?,?,?,?)')
     let result: RunResult | null = null
-    for await (const event of run.stream()) {
-      insert.run(sessionId, event.type, JSON.stringify(event), Date.now())
-      if (event.type === 'started') {
-        this.o.db.prepare('UPDATE sessions SET external_id = ?, cli_version = ? WHERE id = ?')
-          .run(event.externalId, event.cliVersion, sessionId)
+    let quiet = false
+    const limit = this.o.quietLimit ?? QUIET_LIMIT
+    const watchdog = setTimeout(() => { quiet = true; run.stop() }, limit)
+    try {
+      for await (const event of run.stream()) {
+        watchdog.refresh()
+        insert.run(sessionId, event.type, JSON.stringify(event), Date.now())
+        if (event.type === 'started') {
+          this.o.db.prepare('UPDATE sessions SET external_id = ?, cli_version = ? WHERE id = ?')
+            .run(event.externalId, event.cliVersion, sessionId)
+        }
+        if (event.type === 'finished') {
+          result = event
+          this.o.db.prepare('INSERT INTO usage_samples (adapter, session_id, input_tokens, output_tokens, created_at) VALUES (?,?,?,?,?)')
+            .run(adapterId, sessionId, event.inputTokens, event.outputTokens, Date.now())
+        }
+        this.o.onChange(job.projectId)
       }
-      if (event.type === 'finished') {
-        result = event
-        this.o.db.prepare('INSERT INTO usage_samples (adapter, session_id, input_tokens, output_tokens, created_at) VALUES (?,?,?,?,?)')
-          .run(adapterId, sessionId, event.inputTokens, event.outputTokens, Date.now())
-      }
-      this.o.onChange(job.projectId)
+    } finally {
+      clearTimeout(watchdog)
     }
+    if (quiet && !job.stopped) return { ...STOPPED, ...result, outcome: 'failed', message: `The agent gave no sign of life for ${Math.round(limit / 60_000)} minutes, so it was stopped. The work so far is kept.` }
     return result ?? { ...STOPPED, outcome: 'failed', message: 'The agent ended without a result.' }
   }
 
@@ -374,7 +507,10 @@ export class TaskRunner {
     db.prepare("UPDATE sessions SET status = 'interrupted', ended_at = ? WHERE status = 'running'").run(now)
     // A handed-on task has not started yet, so nothing was interrupted.
     db.prepare("UPDATE tasks SET status = 'blocked', result = ?, updated_at = ? WHERE status = 'in_progress' OR (status = 'todo' AND parent_id IS NULL)").run(INTERRUPTED, now)
-    for (const task of db.prepare(`${TASK_QUERY} WHERE t.status = 'todo' AND p.status = 'done'`).all() as unknown as TaskRow[]) this.held.add(task.id)
+    for (const { id } of db.prepare('SELECT id FROM projects').all() as { id: string }[]) {
+      const { steps, order } = this.plan(id)
+      for (const step of steps) if (isNext(step, order)) this.held.add(step.id)
+    }
     db.prepare("UPDATE agents SET status = 'stopped' WHERE status = 'working'").run()
   }
 
@@ -388,6 +524,51 @@ export class TaskRunner {
     const row = this.o.db.prepare(`${TASK_QUERY} WHERE t.id = ?`).get(id) as unknown as TaskRow | undefined
     if (!row) throw new UserError('This task no longer exists.')
     return row
+  }
+
+  /** The tasks of a project, oldest first, and the order they run in. */
+  private plan(projectId: string): { steps: TaskStep[]; order: Order<TaskStep> } {
+    const rows = this.o.db.prepare(`${TASK_QUERY} WHERE t.project_id = ? ORDER BY t.created_at, t.rowid`).all(projectId) as unknown as TaskRow[]
+    const steps = rows.map(toStep)
+    return { steps, order: new Order(steps) }
+  }
+
+  private view(step: TaskStep, order: Order<TaskStep>): Task {
+    const { row } = step
+    const missing = step.status === 'todo' ? order.missing(step) : null
+    const held = this.held.has(step.id)
+    const waitsFor = (): Task['waitsFor'] => {
+      if (missing) return 'previous'
+      if (step.status === 'todo') return held || row.approval_level === 'every_step' ? 'user' : 'agent'
+      if (step.status === 'blocked') return row.asked ? 'answer' : null
+      if (step.status !== 'in_review') return null
+      return order.below(step.id).some((s) => order.canMove(s)) ? 'team' : held ? 'user' : 'agent'
+    }
+    const waits = waitsFor()
+    return {
+      id: row.id, agentId: row.assignee_id, agentRole: row.agent_role, title: row.title, status: row.status, result: row.result, createdAt: row.created_at,
+      requestId: order.requestOf(step), from: row.parent_role, waitsFor: waits,
+      after: missing && missing.id !== step.parentId ? missing.row.title : null,
+      canContinue: row.agent_removed === null && (step.status === 'blocked' ? waits === null : step.status === 'in_review' && waits === 'user')
+    }
+  }
+
+  /** Cancels a task and everything that would have followed on it. */
+  private cancel(step: TaskStep, order: Order<TaskStep>, why: string | null): void {
+    for (const s of [step, ...order.below(step.id).filter((b) => b.status === 'todo')]) this.setTask(s.id, 'cancelled', why)
+  }
+
+  private promptFor(task: TaskRow, answers: string | null, messages: string | null, clash: boolean): string {
+    const { steps, order } = this.plan(task.project_id)
+    const report = ({ row }: TaskStep): Report => ({ role: row.agent_role, title: row.title, status: row.status, result: row.result })
+    const needs = JSON.parse(task.needs) as string[]
+    const manages = this.agent(task.assignee_id).is_manager === 1
+    return promptFor({
+      description: task.description, resumed: task.external_id !== null, answers, messages, clash,
+      from: task.parent_role === null ? null : { role: task.parent_role, summary: task.parent_result },
+      before: steps.filter((s) => needs.includes(s.id) && s.status === 'done').map(report),
+      handedOut: manages ? order.below(task.id).filter((s) => s.status !== 'todo').map(report) : []
+    })
   }
 
   private activity(agentId: string): Activity[] {
@@ -409,39 +590,37 @@ export class TaskRunner {
 
 const STOPPED: RunResult = { outcome: 'stopped', message: 'Stopped.', inputTokens: null, outputTokens: null }
 
-const MESSAGES = 'Messages from your teammates (from other agents, not from the user):'
-const KEEP_GOING = 'Take them into account if they matter for your task. When all is done, end with the closing summary of the whole task.'
-
-function promptFor(task: TaskRow, unread: string | null, clash: boolean): string {
-  const before = task.parent_id && task.parent_status === 'done'
-    ? `The ${task.parent_role} handed you this task. Their work is already in your folder. Their summary:\n${task.parent_result ?? 'None.'}`
-    : null
-  return [
-    ...(task.external_id ? ['Continue the task from where you stopped. Check what is already done first.'] : [task.description, before]),
-    unread && `${MESSAGES}\n${unread}`,
-    clash && CLASH_PROMPT
-  ].filter(Boolean).join('\n\n')
-}
-
-const CLASH_PROMPT = 'The project changed in the meantime. Some files contain both versions, between lines starting with <<<<<<< and >>>>>>>. Combine them so both changes work, and remove those marker lines.'
-
 const TASK_QUERY = `
   SELECT t.*, (
     SELECT s.external_id FROM sessions s WHERE s.task_id = t.id AND s.external_id IS NOT NULL
     ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1
-  ) AS external_id, a.role AS agent_role, a.removed_at AS agent_removed,
-  p.status AS parent_status, p.result AS parent_result, pa.role AS parent_role, j.approval_level
+  ) AS external_id, (
+    SELECT s.status FROM sessions s WHERE s.task_id = t.id ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1
+  ) AS session_status,
+  (SELECT COUNT(*) FROM approvals q WHERE q.task_id = t.id AND q.status = 'pending') AS asked,
+  (SELECT COUNT(*) FROM approvals q WHERE q.task_id = t.id AND q.status = 'answered' AND q.told = 0) AS answered,
+  a.role AS agent_role, a.removed_at AS agent_removed,
+  p.result AS parent_result, pa.role AS parent_role, j.approval_level
   FROM tasks t JOIN agents a ON a.id = t.assignee_id JOIN projects j ON j.id = t.project_id
   LEFT JOIN tasks p ON p.id = t.parent_id LEFT JOIN agents pa ON pa.id = p.assignee_id`
 
-const toTask = (r: TaskRow, held = false): Task => ({
-  id: r.id, agentId: r.assignee_id, agentRole: r.agent_role, title: r.title, status: r.status, result: r.result, createdAt: r.created_at,
-  canContinue: r.status === 'blocked' && r.agent_removed === null,
-  from: r.parent_role,
-  waitsFor: r.status !== 'todo' ? null
-    : r.parent_id && r.parent_status !== 'done' ? 'previous'
-      : held || r.approval_level === 'every_step' ? 'user' : 'agent'
+const toStep = (row: TaskRow): TaskStep => ({
+  id: row.id, parentId: row.parent_id, needs: JSON.parse(row.needs) as string[], status: row.status, row,
+  halted: row.asked > 0 || row.session_status === 'stopped' || row.session_status === 'interrupted' || hasAnswer(row)
 })
+
+/** It stopped to ask, and everything is answered. After a failed run the user decides instead. */
+const hasAnswer = (row: TaskRow): boolean => row.answered > 0 && row.asked === 0 && row.session_status === 'finished'
+
+/** Whether nothing but a free agent is missing. */
+function isNext(step: TaskStep, order: Order<TaskStep>): boolean {
+  switch (step.status) {
+    case 'todo': return step.row.approval_level !== 'every_step' && !order.missing(step)
+    case 'blocked': return step.row.agent_removed === null && hasAnswer(step.row)
+    case 'in_review': return !order.below(step.id).some((s) => order.canMove(s))
+    default: return false
+  }
+}
 
 function titleOf(prompt: string): string {
   const line = prompt.split('\n')[0]!.trim()

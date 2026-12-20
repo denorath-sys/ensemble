@@ -10,7 +10,24 @@ export interface TeamTools<Who> {
   postMessage(who: Who, message: { to: string; text: string }): Promise<string>
   readMessages(who: Who): Promise<string>
   listTasks(who: Who): Promise<string>
-  handOffTask(who: Who, task: { to: string; title: string; instructions: string }): Promise<string>
+  handOffTask(who: Who, task: HandOff): Promise<string>
+  askUser(who: Who, question: { question: string; options: string[] }): Promise<string>
+}
+
+export interface HandOff {
+  to: string
+  title: string
+  instructions: string
+  /** Titles of tasks in the same request that must be done first. */
+  after: string[]
+}
+
+/** Which tools an agent gets. Tools it cannot use would only cost tokens. */
+export interface Offer {
+  /** It has teammates. */
+  team: boolean
+  /** The user wants to be asked. */
+  ask: boolean
 }
 
 /** Where an agent finds the team tools, and the key that says who it is. */
@@ -21,7 +38,7 @@ export class Refusal extends Error {
   override name = 'Refusal'
 }
 
-const ABOUT = 'Tools to work with the other agents in your Ensemble team. Use them to tell a teammate something, or to pass work on.'
+const ABOUT = 'Tools to work with the other agents in your Ensemble team, and with the user.'
 
 /**
  * The tools every agent in a team gets. Reachable from this computer only, and
@@ -29,18 +46,18 @@ const ABOUT = 'Tools to work with the other agents in your Ensemble team. Use th
  */
 export class TeamServer<Who> {
   private readonly tools: TeamTools<Who>
-  private readonly members = new Map<string, Who>()
+  private readonly members = new Map<string, { who: Who; offer: Offer }>()
   private started: Promise<{ http: Server; url: string }> | null = null
 
   constructor(tools: TeamTools<Who>) {
     this.tools = tools
   }
 
-  async admit(who: Who): Promise<TeamAccess> {
+  async admit(who: Who, offer: Offer = { team: true, ask: true }): Promise<TeamAccess> {
     this.started ??= this.listen()
     const { url } = await this.started
     const token = randomBytes(32).toString('base64url')
-    this.members.set(token, who)
+    this.members.set(token, { who, offer })
     return { url, token }
   }
 
@@ -77,20 +94,32 @@ export class TeamServer<Who> {
   private async answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // A web page open in the user's browser must not get in either.
     if (!validHost(req, res) || !validOrigin(req, res)) return
-    const who = this.members.get(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '')
-    if (who === undefined) { res.writeHead(401).end(); return }
+    const member = this.members.get(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '')
+    if (!member) { res.writeHead(401).end(); return }
     // No session is kept, so there is nothing to listen to or to end.
     if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }).end(); return }
 
-    const server = this.serverFor(who)
+    const server = this.serverFor(member.who, member.offer)
     const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.once('close', () => { void server.close() })
     await server.connect(transport)
     await transport.handleRequest(req, res)
   }
 
-  private serverFor(who: Who): McpServer {
+  private serverFor(who: Who, offer: Offer): McpServer {
     const server = new McpServer({ name: 'ensemble', version: '0.1.0' }, { instructions: ABOUT })
+    if (offer.ask) {
+      server.registerTool('ask_user', {
+        description: 'Ask the user one question that only they can decide. The answer may take hours, so your turn ends with it: finish what does not depend on the answer, ask, and stop. You are continued with the answer.',
+        inputSchema: z.object({
+          question: z.string().trim().min(1).max(1000).describe('One short question in the language of the user, without technical words.'),
+          options: z.array(z.string().trim().min(1).max(120)).max(4).default([])
+            .describe('Two to four possible answers, the one you recommend first. The user can also write their own.')
+        })
+      }, (question) => reply(() => this.tools.askUser(who, question)))
+    }
+    if (!offer.team) return server
+
     server.registerTool('post_message', {
       description: 'Tell a teammate something they need to know, such as a decision, a file name or a problem. A teammate who is working gets it right away; others get it with their next task. It does not start any work: use hand_off_task for that.',
       inputSchema: z.object({
@@ -115,7 +144,9 @@ export class TeamServer<Who> {
         to: z.string().describe('The role of the teammate, such as "Writer".'),
         title: z.string().trim().min(1).max(80).describe('A few plain words, for the user.'),
         instructions: z.string().trim().min(1).max(8000)
-          .describe('Everything they need: what to make, which files, and what done looks like. They cannot see your conversation.')
+          .describe('Everything they need: what to make, which files, and what done looks like. They cannot see your conversation.'),
+        after: z.array(z.string()).max(10).default([])
+          .describe('Titles of other tasks in this request that must be done before this one. Tasks without it run at the same time.')
       })
     }, (task) => reply(() => this.tools.handOffTask(who, task)))
     return server

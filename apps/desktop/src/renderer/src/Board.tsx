@@ -1,4 +1,4 @@
-import type { ProjectDetail } from '@ensemble/core/types'
+import type { Checkpoint, ProjectDetail } from '@ensemble/core/types'
 import { useState } from 'react'
 import { api, messageOf } from './api'
 import { ApprovalPicker } from './ApprovalPicker'
@@ -17,12 +17,20 @@ const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle
 export function Board({ project, onChange, onError, onForgotten }: Props) {
   const [goal, setGoal] = useState(project.goal)
   const [forgetting, setForgetting] = useState(false)
+  const [returning, setReturning] = useState<Checkpoint | null>(null)
+  const [busy, setBusy] = useState(false)
 
   const run = async (work: () => Promise<void>) => {
     try { await work() } catch (e) { onError(messageOf(e)) }
   }
   const save = (change: Parameters<typeof api.updateProject>[1]) =>
     run(async () => onChange(await api.updateProject(project.id, change)))
+  const goBack = async () => {
+    setBusy(true)
+    await run(async () => onChange(await api.goBack(project.id, returning!.id)))
+    setReturning(null)
+    setBusy(false)
+  }
   const goalChanged = goal.trim() !== project.goal
 
   return (
@@ -53,21 +61,28 @@ export function Board({ project, onChange, onError, onForgotten }: Props) {
       </section>
 
       <ApprovalPicker value={project.approvalLevel} onChange={(approvalLevel) => save({ approvalLevel })} />
-      <p className="hint">With “Every step”, a task that one agent hands to another waits until you start it. Questions during a task come in a later version.</p>
 
       <TeamPanel project={project} onError={onError} onMerged={onChange}>
         <section>
           <h3>Checkpoints</h3>
           <ol className="timeline">
-            {project.checkpoints.map((c) => (
+            {project.checkpoints.map((c, i) => (
               <li key={c.id}>
                 <span>{c.label}</span>
                 <time dateTime={new Date(c.createdAt).toISOString()}>{when.format(c.createdAt)}</time>
+                {i > 0 && !project.missing && <button className="quiet" aria-label={`Go back to “${c.label}”`} onClick={() => setReturning(c)}>Go back to here</button>}
               </li>
             ))}
           </ol>
         </section>
       </TeamPanel>
+
+      {returning && (
+        <Dialog title={`Go back to “${returning.label}”?`} confirm="Go back" busy={busy} onConfirm={goBack} onCancel={() => setReturning(null)}>
+          <p>The project folder will look like it did on {when.format(returning.createdAt)}.</p>
+          <p>Nothing is lost: all checkpoints stay in the list, so you can return to a later one the same way. Changes of your own are saved as a checkpoint first.</p>
+        </Dialog>
+      )}
 
       {forgetting && (
         <Dialog

@@ -14,7 +14,7 @@ const CLIENT = { clientInfo: { name: 'ensemble', title: 'Ensemble', version: '0.
 export class CodexAdapter implements AgentAdapter {
   readonly id = 'codex'
   readonly name = 'Codex'
-  readonly note = 'OpenAI lists Codex outside its desktop app from ChatGPT Plus upwards. A free account may not work here.'
+  readonly note = 'OpenAI lists Codex outside its desktop app from ChatGPT Plus upwards. A free account has worked too, but OpenAI may change that.'
   private readonly cli: Cli
 
   constructor(binary?: string) {

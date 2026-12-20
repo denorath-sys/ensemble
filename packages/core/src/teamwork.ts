@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { Refusal, type TeamTools } from '@ensemble/mcp-server'
+import { Refusal, type HandOff, type TeamTools } from '@ensemble/mcp-server'
+import { Order, type Step } from './order'
 import type { ProjectStore } from './projects'
+import type { Questions } from './questions'
 import type { Message, TaskStatus } from './types'
 
 /** An agent during one run. */
@@ -10,12 +12,14 @@ export interface Member { projectId: string; agentId: string; taskId: string }
 interface Options {
   db: DatabaseSync
   projects: ProjectStore
+  questions: Questions
   /** Gives a working agent its new messages. */
   onMessage: (projectId: string) => void
   onChange: (projectId: string) => void
 }
 
 interface Person { id: string; role: string }
+interface Handed extends Step { title: string; agentId: string }
 interface MessageRow { id: number; sender_id: string | null; sender: string | null; recipient: string | null; body: string; created_at: number }
 
 /** Without a limit, two agents could keep each other busy until the plans are empty. */
@@ -69,31 +73,51 @@ export class Teamwork implements TeamTools<Member> {
     ].join('\n')
   }
 
-  async handOffTask(who: Member, { to, title, instructions }: { to: string; title: string; instructions: string }): Promise<string> {
+  async handOffTask(who: Member, { to, title, instructions, after }: HandOff): Promise<string> {
     const person = this.find(who, to)
     if (person.id === who.agentId) throw new Refusal('That is your own role. Do it as part of your current task.')
     const { db } = this.o
-    if (db.prepare('SELECT 1 FROM tasks WHERE parent_id = ? AND assignee_id = ? AND title = ?').get(who.taskId, person.id, title)) {
+    const steps = this.handed(who.projectId)
+    const order = new Order(steps)
+    const mine = steps.find((s) => s.id === who.taskId)!
+    if (steps.some((s) => s.parentId === who.taskId && s.agentId === person.id && s.title === title && s.status === 'todo')) {
       return `The ${person.role} already has this task from you.`
     }
-    const { count } = db.prepare(`
-      WITH RECURSIVE up(id, parent_id) AS (
-        SELECT id, parent_id FROM tasks WHERE id = ? UNION SELECT t.id, t.parent_id FROM tasks t JOIN up ON t.id = up.parent_id
-      ), down(id) AS (
-        SELECT id FROM up WHERE parent_id IS NULL UNION SELECT t.id FROM tasks t JOIN down ON t.parent_id = down.id
-      ) SELECT COUNT(*) - 1 AS count FROM down`).get(who.taskId) as { count: number }
-    if (count >= MAX_HANDOFFS) {
+    const others = order.below(order.requestOf(mine))
+    const needs = after.flatMap((wanted) => {
+      const same = (s: Handed) => s.title.toLowerCase() === wanted.trim().toLowerCase()
+      const found = others.findLast((s) => same(s) && s.status !== 'cancelled')
+      // Waiting for a task that this one comes out of would never end.
+      if (found && !order.below(found.id).includes(mine) && found !== mine) return [found.id]
+      if (found || same(mine)) return []
+      throw new Refusal(`There is no task “${wanted}” in this request. Hand that one off first, and use its exact title.`)
+    })
+    if (others.length >= MAX_HANDOFFS) {
       throw new Refusal('This request was already handed on many times, so nothing more can be added. Finish your part and tell the user what is left.')
     }
     const id = randomUUID()
     const now = Date.now()
-    db.prepare(`INSERT INTO tasks (id, project_id, parent_id, title, description, status, assignee_id, branch, created_at, updated_at)
-                VALUES (?,?,?,?,?,'todo',?,?,?,?)`)
-      .run(id, who.projectId, who.taskId, title, instructions, person.id, branchOf(id), now, now)
+    db.prepare(`INSERT INTO tasks (id, project_id, parent_id, needs, title, description, status, assignee_id, branch, created_at, updated_at)
+                VALUES (?,?,?,?,?,?,'todo',?,?,?,?)`)
+      .run(id, who.projectId, who.taskId, JSON.stringify(needs), title, instructions, person.id, branchOf(id), now, now)
     this.o.onChange(who.projectId)
     return this.o.projects.get(who.projectId).approvalLevel === 'every_step'
       ? `The ${person.role} has the task. After you finish, the user decides when it starts.`
       : `The ${person.role} has the task and starts after you finish. Do not wait for it.`
+  }
+
+  async askUser(who: Member, { question, options }: { question: string; options: string[] }): Promise<string> {
+    if (this.o.projects.get(who.projectId).approvalLevel === 'auto') {
+      throw new Refusal('The user does not want to be asked. Choose a sensible option and mention it in your closing summary.')
+    }
+    this.o.questions.ask(who, question, options)
+    this.o.onChange(who.projectId)
+    return 'The user has your question. End your turn now with one short sentence. You are continued with the answer, so do not guess it.'
+  }
+
+  /** Something the whole team should know from the user. */
+  tellEveryone(projectId: string, text: string): void {
+    this.o.db.prepare('INSERT INTO messages (project_id, body, created_at) VALUES (?,?,?)').run(projectId, text, Date.now())
   }
 
   /** Messages this agent has not seen, oldest first. They count as seen from now on, unless `undo` is called. */
@@ -111,6 +135,14 @@ export class Teamwork implements TeamTools<Member> {
   messages(projectId: string): Message[] {
     return this.rows(SHOWN, 'm.project_id = ?', projectId)
       .map((m) => ({ id: m.id, from: m.sender, to: m.recipient, text: m.body, createdAt: m.created_at }))
+  }
+
+  private handed(projectId: string): Handed[] {
+    const rows = this.o.db.prepare('SELECT id, parent_id, needs, status, title, assignee_id FROM tasks WHERE project_id = ? ORDER BY created_at, rowid')
+      .all(projectId) as unknown as { id: string; parent_id: string | null; needs: string; status: TaskStatus; title: string; assignee_id: string }[]
+    return rows.map((r) => ({
+      id: r.id, parentId: r.parent_id, needs: JSON.parse(r.needs) as string[], status: r.status, halted: false, title: r.title, agentId: r.assignee_id
+    }))
   }
 
   private rows(limit: number, where: string, ...values: (string | number)[]): MessageRow[] {
