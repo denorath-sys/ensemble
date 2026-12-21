@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The sidebar logo, on the 824-pixel macOS icon grid. -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a7d64"/>
+      <stop offset="1" stop-color="#1f6b55"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>
+  <circle cx="374" cy="512" r="124" fill="#ffffff" opacity="0.92"/>
+  <circle cx="650" cy="512" r="124" fill="#ffffff" opacity="0.62"/>
+</svg>

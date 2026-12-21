@@ -13,8 +13,13 @@ export class KeychainSecrets implements Secrets {
     this.file = file
   }
 
-  /** On Linux without a keyring Electron would only obscure the text, which is not safe. */
+  /**
+   * On Linux without a keyring Electron would only obscure the text, which is not safe.
+   * Every Mac has a Keychain. Asking would open it, and macOS may then ask the user to allow it,
+   * so it is only opened when a key is really saved or read.
+   */
   available(): boolean {
+    if (process.platform === 'darwin') return true
     if (!safeStorage.isEncryptionAvailable()) return false
     return process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'
   }

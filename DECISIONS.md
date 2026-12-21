@@ -214,3 +214,28 @@ The user asked for a window that feels like the AI desktop apps people know, and
 - Answers appear when an agent finishes a message, not word by word.
 - A chat cannot be renamed yet, and project chats are one conversation per project.
 - Real agents have not answered a chat yet; only the stand-ins have. The flags were checked against the real programs without using any plan.
+
+## Milestone 7: packaging (2026-12-21)
+
+Checked against electron-builder 26.18.0, reading its own settings schema.
+
+- **electron-builder**, with the settings in `apps/desktop/electron-builder.yml`. Everything the app needs is already bundled by electron-vite, so the package holds only `out/` and no `node_modules`. Electron is pinned to an exact version, as electron-builder requires.
+- **Files:** for Mac a disk image and a zip, for Apple silicon and Intel; for Windows an installer that lets the user choose the folder, per user, for x64 and arm64; for Linux an AppImage and a `.deb`, for x64 and arm64.
+- **The packaged app is locked down with Electron's fuses**: it cannot be run as plain Node, ignores `NODE_OPTIONS` and debugging flags, loads its code only from its own archive and, on Mac and Windows, checks that archive has not been changed. Test switches were already off in the packaged app.
+- **The window's files come from `app://ensemble/`, not `file://`.** With the fuse that takes away `file://`'s extra rights, `file://` could not even read the page from the archive. Serving from an own address is what Electron's security guide recommends. Only files inside the app's page folder are served.
+- **The Keychain is opened only when a key or sign-in is really saved or read.** Listing the paid tools used to open it, and macOS then asked the user to allow a brand-new app.
+- **Not signed or notarized.** There is no Apple Developer ID or Windows certificate. The Mac app is signed ad hoc, which Apple silicon needs to run it at all; users allow it once in System Settings (see README). Signing needs money and the user's decision.
+- **The icon** is the sidebar logo, drawn in `apps/desktop/build/icon.svg`. The `.icns` was made with macOS's own `iconutil`.
+- **GitHub Actions** run the unit and app tests on macOS, Linux (virtual screen) and Windows for every push, and build all installers into a draft release for a version tag. A person publishes the release.
+
+### Checked
+
+- On this Mac: both Mac disk images and zips were built; the Apple silicon app was copied out of its disk image and the Intel one out of its zip (run under Rosetta), and each was opened with throwaway data. They show the start screen, find the real agents already on this Mac (status only, no plan used) and offer the ElevenLabs sign-in. Signature and fuses were read back.
+- Windows and Linux packages were built on this Mac but not run. The GitHub runners are the first place they run.
+
+### Known gaps
+
+- No automatic updates yet: they need signed builds on Mac.
+- The first start of the Intel build under Rosetta took more than 30 seconds; later starts took 4.
+- An AppImage on Ubuntu 24.04 and later may need `--no-sandbox`, because of how that system limits Chromium's sandbox. Not tried.
+- Windows and Linux have not been tried by a person.

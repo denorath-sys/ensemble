@@ -1,0 +1,44 @@
+# Tests on every push: macOS, Linux and Windows.
+# Unit tests and app tests use stand-in agents, so no account or plan is needed.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: App tests
+        if: runner.os != 'Linux'
+        run: node apps/desktop/e2e/run.mjs
+      - name: App tests (Linux, virtual screen)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node apps/desktop/e2e/run.mjs
+      - name: Keep screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: e2e-output/
+          if-no-files-found: ignore
+          retention-days: 7

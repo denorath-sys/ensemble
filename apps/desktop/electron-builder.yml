@@ -1,0 +1,52 @@
+# Packaging. Options checked against electron-builder 26.18.0's own schema.
+appId: org.ensemble.desktop
+productName: Ensemble
+copyright: Copyright © 2026 the Ensemble authors. GPL-3.0-or-later.
+directories:
+  output: release
+  buildResources: build
+# Everything the app needs is bundled into out/ by electron-vite.
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: ../../LICENSE
+    to: LICENSE
+npmRebuild: false
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+# Ensemble never runs itself as plain Node, and takes no debugging flags from outside.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: true
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+  grantFileProtocolExtraPrivileges: false
+  resetAdHocDarwinSignature: true
+mac:
+  icon: build/icon.icns
+  category: public.app-category.developer-tools
+  # Architectures are chosen on the command line (see the package scripts and the release workflow).
+  target: [dmg, zip]
+  # No Apple Developer ID yet: signed ad hoc, so macOS asks once before opening it.
+  identity: '-'
+  hardenedRuntime: false
+  notarize: false
+dmg:
+  title: Ensemble
+win:
+  icon: build/icon.png
+  target: [nsis]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  license: ../../LICENSE
+linux:
+  icon: build/icon.png
+  category: Development
+  executableName: ensemble
+  synopsis: Run the AI coding agents you already pay for as one team.
+  target: [AppImage, deb]
+publish: null

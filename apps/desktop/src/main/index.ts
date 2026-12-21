@@ -5,6 +5,7 @@ import { capture, catalogAdapters, createAdapters, findProgram } from '@ensemble
 import { Chats, Connectors, ELEVENLABS, openDatabase, ProjectStore, TaskRunner, UserError, type ConnectorPreset } from '@ensemble/core'
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron'
 import { API_METHODS, CHANGED, type EnsembleApi, type Reply } from '../api'
+import { APP_ORIGIN, registerAppScheme, serveApp } from './app-protocol'
 import { Catalog } from './catalog'
 import { ENSEMBLE_OAUTH, OAUTH_PORTS } from './oauth-app'
 import { KeychainSecrets } from './secrets'
@@ -13,6 +14,7 @@ import { Setups } from './setups'
 const here = fileURLToPath(new URL('.', import.meta.url))
 const devUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
 let window: BrowserWindow | null = null
+registerAppScheme()
 
 /** Tells the window to reload something. Bursts are joined into one message. */
 const waiting = new Set<string>()
@@ -206,7 +208,7 @@ function createWindow(): void {
   window.on('closed', () => { window = null })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
-  void (devUrl ? window.loadURL(devUrl) : window.loadFile(join(here, '../renderer/index.html')))
+  void (devUrl ? window.loadURL(devUrl) : window.loadURL(`${APP_ORIGIN}/index.html`))
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -219,6 +221,7 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   void app.whenReady().then(() => {
+    serveApp(join(here, '../renderer'))
     const dataDir = app.getPath('userData')
     mkdirSync(dataDir, { recursive: true })
     try {

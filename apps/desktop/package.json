@@ -9,18 +9,28 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "start": "electron-vite preview --skipBuild"
+    "start": "electron-vite preview --skipBuild",
+    "package": "electron-vite build && electron-builder",
+    "package:dir": "electron-vite build && electron-builder --dir",
+    "package:mac": "electron-vite build && electron-builder --mac --arm64 --x64"
   },
   "devDependencies": {
     "@ensemble/core": "^0.1.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "electron": "^45.8.2",
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "playwright-core": "^1.66.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "vite": "^8.4.4"
+  },
+  "description": "Run the AI coding agents you already pay for as one team, from one desktop app.",
+  "homepage": "https://github.com/denorath-sys/ensemble",
+  "author": {
+    "name": "The Ensemble authors",
+    "email": "232155776+denorath-sys@users.noreply.github.com"
   }
 }
