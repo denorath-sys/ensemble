@@ -17,7 +17,7 @@ await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) =>
   const server = createServer((req, res) => {
     if (req.url === '/agent.tar.gz') return res.end(archive)
     if (req.url !== '/registry.json') return res.writeHead(404).end()
-    const platform = `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`
+    const platform = `${{ darwin: 'darwin', linux: 'linux', win32: 'windows' }[process.platform]}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`
     res.end(JSON.stringify({ version: '1.0.0', agents: [
       { id: 'fake-agent', name: 'Fake Agent', version: '2.0.0', description: 'Writes files for tests.', authors: ['Tests'], license: 'MIT',
         distribution: { binary: { [platform]: { archive: `http://127.0.0.1:${server.address().port}/agent.tar.gz`, cmd: './fake-catalog.mjs', sha256: createHash('sha256').update(archive).digest('hex') } } } },
