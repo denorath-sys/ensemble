@@ -8,6 +8,6 @@ createRequire(import.meta.url)('electron')
 
 const names = process.argv.length > 2 ? process.argv.slice(2) : ['projects', 'agent', 'team', 'manager', 'extras', 'chat']
 const codes = await Promise.all(names.map((name) => new Promise((resolve) => {
-  spawn(process.execPath, [fileURLToPath(new URL(`./${name}.e2e.mjs`, import.meta.url))], { stdio: 'inherit' }).on('close', resolve)
+  spawn(process.execPath, [fileURLToPath(new URL(`./${name}.e2e.mjs`, import.meta.url))], { stdio: 'inherit' }).on('exit', resolve)
 })))
 process.exitCode = codes.every((c) => c === 0) ? 0 : 1

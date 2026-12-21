@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 // Starts the built app with throwaway data, and stand-ins for the agent programs.
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
@@ -51,7 +52,13 @@ export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 
   }
 
   // A stuck app must never outlive the test.
-  const kill = () => { try { current?.app.process().kill('SIGKILL') } catch { /* already gone */ } }
+  // On Windows the app's own child processes must be ended too, or they keep the test waiting.
+  const kill = () => {
+    const pid = current?.app.process().pid
+    if (pid === undefined) return
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' })
+    else try { current.app.process().kill('SIGKILL') } catch { /* already gone */ }
+  }
   const deadline = setTimeout(() => {
     console.error(`${name}: FAILED, took too long`)
     kill()
@@ -73,4 +80,6 @@ export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 
     clearTimeout(deadline)
     removeTempFolder(temp)
   }
+  // Each test is its own process. Nothing left open may keep it running.
+  process.exit(process.exitCode ?? 0)
 }
