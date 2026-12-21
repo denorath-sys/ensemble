@@ -21,9 +21,9 @@ const newRunner = () => new TaskRunner({ db, projects, adapters, worktreeRoot: j
 const agentId = (role = 'Coder') => runner.team(project.id).agents.find((a) => a.role === role)!.id
 const start = (prompt: string, saveChanges = false, role?: string) => runner.startTask({ agentId: agentId(role), prompt, saveChanges })
 const task = () => runner.team(project.id).tasks[0]!
-const idle = () => vi.waitFor(() => expect(runner.busy).toBe(false), { timeout: 8000, interval: 20 })
+const idle = () => vi.waitFor(() => expect(runner.busy).toBe(false), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 20 })
 const untilTool = () => vi.waitFor(() =>
-  expect(runner.team(project.id).agents[0]!.activity.some((a) => a.event.type === 'tool')).toBe(true), { timeout: 8000, interval: 20 })
+  expect(runner.team(project.id).agents[0]!.activity.some((a) => a.event.type === 'tool')).toBe(true), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 20 })
 
 beforeEach(async () => {
   dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-runner-')))
@@ -36,7 +36,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await runner.shutdown()
   db.close()
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
 it('runs a task in its own copy, then merges it as a checkpoint', async () => {

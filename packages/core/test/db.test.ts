@@ -6,7 +6,7 @@ import { openDatabase } from '../src'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ensemble-db-')) })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
 
 it('creates every planned table', () => {
   const db = openDatabase(join(dir, 'a.db'))

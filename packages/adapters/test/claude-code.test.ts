@@ -15,7 +15,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ensemble-adapter-'))
   process.env.FAKE_CLAUDE_HOME = dir
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
 
 async function collect(run: AgentRun, onEvent?: (e: AgentEvent) => void): Promise<AgentEvent[]> {
   const events: AgentEvent[] = []

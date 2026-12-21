@@ -24,7 +24,7 @@ const team = () => runner.team(project.id)
 const agent = (role: string) => team().agents.find((a) => a.role === role)!
 const start = (role: string, prompt: string) => runner.startTask({ agentId: agent(role).id, prompt })
 const task = (title: string) => team().tasks.find((t) => t.title === title)!
-const idle = () => vi.waitFor(() => expect(runner.busy).toBe(false), { timeout: 20_000, interval: 20 })
+const idle = () => vi.waitFor(() => expect(runner.busy).toBe(false), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 20 })
 const said = (role: string) => agent(role).activity.flatMap(({ event }) => (event.type === 'text' ? [event.text] : [])).join('\n')
 /** A prompt line that makes a stand-in agent use a team tool. */
 const tool = (name: string, input: object) => `TEAM ${name} ${JSON.stringify(input)}`
@@ -43,12 +43,12 @@ afterEach(async () => {
   await runner.shutdown()
   db.close()
   vi.unstubAllEnvs()
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
 it('hands a task on once the first agent’s work is in the project, and back again', async () => {
   await start('Coder', `Make a page\n${hand('writer', 'Write the text', `Write it\n${hand('Coder', 'Use the text')}`)}`)
-  await vi.waitFor(() => expect(task('Write the text')).toMatchObject({ status: 'todo', from: 'Coder', agentRole: 'Writer', waitsFor: 'previous' }), { timeout: 8000, interval: 5 })
+  await vi.waitFor(() => expect(task('Write the text')).toMatchObject({ status: 'todo', from: 'Coder', agentRole: 'Writer', waitsFor: 'previous' }), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 5 })
   await idle()
   expect(team().tasks.map((t) => [t.title, t.agentRole, t.from, t.status])).toEqual([
     ['Use the text', 'Coder', 'Writer', 'done'], ['Write the text', 'Writer', 'Coder', 'done'], ['Make a page', 'Coder', null, 'done']
@@ -62,7 +62,7 @@ it('hands a task on once the first agent’s work is in the project, and back ag
 it('gives messages to a working teammate at once, and to others with their next task', async () => {
   vi.stubEnv('FAKE_WORK_MS', process.platform === 'win32' ? '3000' : '600') // Starting the Coder takes longer on Windows.
   await start('Writer', 'Write it')
-  await vi.waitFor(() => expect(said('Writer')).toContain('Starting the work.'), { timeout: 8000, interval: 10 })
+  await vi.waitFor(() => expect(said('Writer')).toContain('Starting the work.'), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 10 })
   await start('Coder', `NOTHING\n${tool('post_message', { to: 'the Writer', text: 'The hero is called Bo.' })}\n${tool('post_message', { to: 'Writer', text: 'The hero is called Bo.' })}`)
   await idle()
   expect(said('Coder')).toMatch(/Sent to the Writer.*\nYou already sent this message/)
@@ -109,7 +109,7 @@ it('stops two agents from handing work back and forth for ever', async () => {
 it('waits when the first task is not finished, and lets the user start or drop the next', async () => {
   vi.stubEnv('FAKE_TEAM_MS', '30000')
   await start('Coder', `Make a page\n${hand('Writer', 'Text A')}\n${hand('Writer', 'Text B')}`)
-  await vi.waitFor(() => expect(team().tasks).toHaveLength(3), { timeout: 8000, interval: 10 })
+  await vi.waitFor(() => expect(team().tasks).toHaveLength(3), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 10 })
   runner.stopTask(task('Make a page').id)
   await idle()
   expect(task('Text A')).toMatchObject({ status: 'todo', waitsFor: 'previous' })

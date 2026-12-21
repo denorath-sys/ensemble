@@ -38,7 +38,7 @@ beforeEach(() => { dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensembl
 afterEach(() => {
   delete process.env.FAKE_TERMINAL
   delete process.env.FAKE_KEY_ONLY
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
 const REGISTRY = {

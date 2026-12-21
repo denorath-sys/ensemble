@@ -20,7 +20,7 @@ beforeEach(() => {
   mkdirSync(work)
   process.env.FAKE_CLAUDE_HOME = dir
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
 
 async function collect(run: AgentRun): Promise<AgentEvent[]> {
   const events: AgentEvent[] = []

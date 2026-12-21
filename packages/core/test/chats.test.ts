@@ -20,7 +20,7 @@ const answered = (id: string, count: number) => vi.waitFor(() => {
   const chat = chats.get(id)
   expect(chat.messages.filter((m) => m.adapter && m.status !== 'working')).toHaveLength(count)
   return chat
-}, { timeout: 8000, interval: 20 })
+}, { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 20 })
 const answers = (chat: Chat) => chat.messages.filter((m) => m.adapter).map((m) => [m.adapter, m.status, m.text])
 
 beforeEach(() => {
@@ -35,7 +35,7 @@ beforeEach(() => {
 afterEach(async () => {
   await chats.shutdown()
   db.close()
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
 it('talks in an empty folder of its own, and the agent remembers', async () => {
@@ -115,7 +115,7 @@ it('stops, says what is not connected, and recovers after a restart', async () =
   process.env.FAKE_TALK_MS = '5000'
   chats.send({ chatId: chat.id, text: 'TALK slow', with: ['claude-code'] })
   expect(() => chats.send({ chatId: chat.id, text: 'TALK again', with: ['claude-code'] })).toThrow('Wait for the answer')
-  await vi.waitFor(() => expect(chats.get(chat.id).messages.at(-1)!.step).toBe('Reading README.md'), { timeout: 8000, interval: 20 })
+  await vi.waitFor(() => expect(chats.get(chat.id).messages.at(-1)!.step).toBe('Reading README.md'), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 20 })
   chats.stop(chat.id)
   delete process.env.FAKE_TALK_MS
   expect(answers(await answered(chat.id, 2))[1]).toEqual(['claude-code', 'stopped', 'Stopped.'])

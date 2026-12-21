@@ -29,8 +29,8 @@ export const team = () => runner.team(project.id)
 export const agent = (role: string) => team().agents.find((a) => a.role === role)!
 export const start = (role: string, ...prompt: string[]) => runner.startTask({ agentId: agent(role).id, prompt: prompt.join('\n') })
 export const task = (title: string) => team().tasks.find((t) => t.title === title)!
-export const idle = () => vi.waitFor(() => expect(runner.busy).toBe(false), { timeout: 8000, interval: 20 })
-export const until = (check: () => void) => vi.waitFor(check, { timeout: 8000, interval: 5 })
+export const idle = () => vi.waitFor(() => expect(runner.busy).toBe(false), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 20 })
+export const until = (check: () => void) => vi.waitFor(check, { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 5 })
 export const said = (role: string) => agent(role).activity.flatMap(({ event }) => (event.type === 'text' ? [event.text] : [])).join('\n')
 export const statuses = () => Object.fromEntries(team().tasks.map((t) => [t.title, t.status]))
 /** A prompt line that makes a stand-in agent use a team tool. */
@@ -54,6 +54,6 @@ afterEach(async () => {
   await runner.shutdown()
   db.close()
   vi.unstubAllEnvs()
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
