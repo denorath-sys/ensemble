@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png">
-    <img alt="Ensemble: your AI agents, working as one team" src="docs/images/banner-light.png" width="880">
-  </picture>
+  <img alt="Ensemble: your AI agents, working as one team. Three lights join in one bright core." src="docs/images/hero.png" width="880">
 </p>
 
 <p align="center">
