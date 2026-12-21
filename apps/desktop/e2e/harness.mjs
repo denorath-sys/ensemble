@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron } from 'playwright-core'
 
-const appDir = fileURLToPath(new URL('..', import.meta.url))
+// No separator at the end: on Windows a final \ would escape the closing quote of the argument.
+const appDir = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '')
 const shots = fileURLToPath(new URL('../../../e2e-output/', import.meta.url))
 const fakes = fileURLToPath(new URL('../../../packages/adapters/test', import.meta.url))
 
@@ -27,7 +28,7 @@ export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 
         executablePath: createRequire(import.meta.url)('electron'),
         args: [appDir, `--user-data-dir=${dataDir}`],
         env: { ...process.env, ENSEMBLE_FAKE_AGENTS: fakes, FAKE_CLAUDE_HOME: temp, ...env },
-        timeout: 20_000
+        timeout: process.env.CI ? 90_000 : 20_000
       })
       const page = await app.firstWindow()
       // The same size everywhere, also on small screens such as the test machines' (1024 wide).
