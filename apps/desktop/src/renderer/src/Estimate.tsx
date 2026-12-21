@@ -15,7 +15,7 @@ const number = new Intl.NumberFormat()
 
 /** What a request may use, from what earlier tasks used. Only what the providers report counts. */
 export function Estimate({ adapters, setups, estimates, connectors, forTeam }: Props) {
-  const paid = connectors.filter((c) => c.hasKey)
+  const paid = connectors.filter((c) => c.way)
   if (adapters.length === 0) return null
   return (
     <details className="estimate">

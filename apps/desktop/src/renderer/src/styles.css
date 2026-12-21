@@ -162,3 +162,5 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 .estimate ul { display: grid; gap: 4px; margin: 6px 0; }
 .estimate .warn { color: var(--bad); }
 .question.paid { border-color: var(--bad); background: var(--raised); }
+.backup summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+.backup[open] { display: grid; gap: 8px; }

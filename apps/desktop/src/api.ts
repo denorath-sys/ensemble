@@ -56,6 +56,10 @@ export interface EnsembleApi {
   removeConnectorKey(id: string): Promise<void>
   setConnectorAsk(id: string, ask: boolean): Promise<void>
   installConnectorProgram(id: string): Promise<void>
+  /** Opens the service's own sign-in page, and waits until the user is back. */
+  signInConnector(id: string): Promise<void>
+  cancelConnectorSignIn(id: string): Promise<void>
+  signOutConnector(id: string): Promise<void>
   /** Opens a web page in the browser. Only https. */
   openLink(url: string): Promise<void>
 }
@@ -67,7 +71,8 @@ export const API_METHODS = [
   'answerQuestion', 'goBack',
   'getSetups', 'installAgent', 'signIn', 'reopenSignIn', 'cancelSignIn',
   'getCatalog', 'installFromCatalog', 'getEstimates',
-  'getConnectors', 'setConnectorKey', 'removeConnectorKey', 'setConnectorAsk', 'installConnectorProgram', 'openLink'
+  'getConnectors', 'setConnectorKey', 'removeConnectorKey', 'setConnectorAsk', 'installConnectorProgram', 'openLink',
+  'signInConnector', 'cancelConnectorSignIn', 'signOutConnector'
 ] as const satisfies readonly (keyof EnsembleApi)[]
 
 /** Sent to the window when something changed: a project id, 'setup' or 'connectors'. */

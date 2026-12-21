@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { appTest } from './harness.mjs'
 
 const fakes = fileURLToPath(new URL('../../../packages/adapters/test', import.meta.url))
-const connector = fileURLToPath(new URL('../../../packages/core/test/fake-connector.mjs', import.meta.url))
+const { CLIENT_ID, startHosted } = await import('../../../packages/core/test/fake-hosted.mjs')
 
 await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) => {
   // A registry and a release, as their makers would publish them.
@@ -26,8 +26,13 @@ await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) =>
     ] }))
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const hosted = await startHosted()
   try {
-    const { page } = await launch({ ENSEMBLE_REGISTRY_URL: `http://127.0.0.1:${server.address().port}/registry.json`, ENSEMBLE_FAKE_CONNECTOR: connector })
+    const { app, page } = await launch({
+      ENSEMBLE_REGISTRY_URL: `http://127.0.0.1:${server.address().port}/registry.json`, ENSEMBLE_FAKE_HOSTED: hosted.url, ENSEMBLE_TEST_CLIENT_ID: CLIENT_ID
+    })
+    // The browser: the stand-in service approves at once and sends it back to Ensemble.
+    await app.evaluate(({ shell }) => { shell.openExternal = async (url) => { await fetch(url) } })
     const button = (name) => page.getByRole('button', { name, exact: true })
     await page.setViewportSize({ width: 1180, height: 1100 })
 
@@ -45,21 +50,18 @@ await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) =>
     await page.getByText('Fake Agent is added.', { exact: false }).waitFor()
     await fake.getByText('✓ Added').waitFor()
 
-    // A paid tool: the cost is said first, and the key goes into the keychain.
+    // A paid tool: the cost is said first. Signing in goes through the service's own page.
     await button('Paid tools').click()
     const card = page.getByRole('article', { name: 'ElevenLabs connection' })
     await card.getByText(/bills per use/).first().waitFor()
-    await card.getByLabel('Your ElevenLabs API key').fill('sk_wrong')
-    await card.getByRole('button', { name: 'Save key' }).click()
-    await page.getByRole('alert').getByText(/could not be started/).first().waitFor()
-    await page.getByRole('button', { name: 'Dismiss' }).click()
-    await card.getByLabel('Your ElevenLabs API key').fill('sk_good')
-    await card.getByRole('button', { name: 'Save key' }).click()
-    await card.getByText('✓ Connected').waitFor({ timeout: 15_000 })
+    await card.getByText('Use an API key instead').waitFor()
+    await shot('extras-3-sign-in')
+    await card.getByRole('button', { name: 'Sign in with ElevenLabs' }).click()
+    await card.getByText('✓ Signed in with your ElevenLabs account').waitFor({ timeout: 15_000 })
     await card.getByText('Agents can use 2 of its tools; 1 of them cost credits.').waitFor()
-    await shot('extras-3-paid-tool')
+    await shot('extras-4-signed-in')
     const keys = readFileSync(join(dataDir, 'keys.json'), 'utf8')
-    assert.ok(keys.includes('connector:elevenlabs') && !keys.includes('sk_good'), 'the key is stored encrypted')
+    assert.ok(keys.includes('connector:elevenlabs:account') && !keys.includes('at_'), 'the sign-in is stored encrypted')
 
     // The new agent signs in through its own flow, then joins a team.
     await button('New project').first().click()
@@ -76,21 +78,23 @@ await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) =>
 
     // The estimate names the paid tool. The paid use waits for the user.
     const box = page.getByLabel('Give a task')
-    await box.fill(`Add a door sound\nTEAM elevenlabs_text_to_sound_effects {"text":"door creak","duration_seconds":3}`)
+    await box.fill(`Add a door sound\nTEAM elevenlabs_creative_generate_in_flow {"prompt":"Door creak","node_type":"sfx","model_id":"eleven_text_to_sound_v3"}`)
     await page.getByText('What this may use').click()
     await page.locator('.estimate').getByText('bills per use. Each use waits for your OK.', { exact: false }).waitFor()
     await page.locator('.estimate').getByText('no estimate yet', { exact: false }).waitFor()
     await button('Start task').click()
     const paid = page.getByRole('article', { name: 'Paid use for the Sound designer' })
-    await paid.getByText('ElevenLabs: Make the sound “door creak”, 3 s').waitFor({ timeout: 15_000 })
-    await shot('extras-4-approve')
+    await paid.getByText('ElevenLabs: Make the sound “Door creak”').waitFor({ timeout: 15_000 })
+    await paid.getByText('This one costs about 41 credits.', { exact: false }).waitFor()
+    await shot('extras-5-approve')
     assert.ok(!existsSync(join(work, 'Harbour/media')))
     await paid.getByRole('button', { name: 'Approve' }).click()
     await paid.waitFor({ state: 'detached', timeout: 15_000 })
     await page.locator('.tasks li').filter({ hasText: 'Add a door sound' }).getByText('Done', { exact: true }).waitFor({ timeout: 15_000 })
-    assert.equal(readFileSync(join(work, 'Harbour/media/sfx_door.mp3'), 'utf8'), 'sound of door creak, 3s')
-    await shot('extras-5-done')
+    assert.equal(readFileSync(join(work, 'Harbour/media/door-creak.mp3'), 'utf8'), 'sound content.mp3')
+    await shot('extras-6-done')
   } finally {
     server.close()
+    hosted.close()
   }
 }, 80_000)

@@ -107,7 +107,11 @@ export interface ConnectorView {
   /** What it costs. Shown wherever it can be used. */
   cost: string
   keyUrl: string
-  /** A program it needs that is not on this computer. */
+  /** Signing in with the user's account at the service, where it has that. */
+  account: { available: boolean; signedIn: boolean; signingIn: boolean } | null
+  /** How it is connected now. The account comes first; a key is the backup. */
+  way: 'account' | 'key' | null
+  /** A program the key way needs that is not on this computer. */
   program: { name: string; url: string; canInstall: boolean } | null
   /** False where the computer has no safe store for keys. */
   canSaveKeys: boolean

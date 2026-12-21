@@ -6,6 +6,7 @@ import { Connectors, ELEVENLABS, openDatabase, ProjectStore, TaskRunner, UserErr
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron'
 import { API_METHODS, CHANGED, type EnsembleApi, type Reply } from '../api'
 import { Catalog } from './catalog'
+import { ENSEMBLE_OAUTH, OAUTH_PORTS } from './oauth-app'
 import { KeychainSecrets } from './secrets'
 import { Setups } from './setups'
 
@@ -88,6 +89,9 @@ function createApi({ store, runner, setups, catalog, connectors }: Parts): Ensem
     setConnectorKey: (id, key) => connectors.setKey(id, key),
     removeConnectorKey: (id) => connectors.removeKey(id),
     setConnectorAsk: async (id, ask) => connectors.setAsk(id, ask),
+    signInConnector: (id) => connectors.signIn(id),
+    cancelConnectorSignIn: async (id) => connectors.cancelSignIn(id),
+    signOutConnector: (id) => connectors.signOut(id),
     installConnectorProgram: async (id) => {
       const script = connectors.installerOf(id)
       if (!script || process.platform === 'win32') throw new UserError('Install it from its website, then try again.')
@@ -160,9 +164,11 @@ function quitSafely(runner: TaskRunner, setups: Setups, connectors: Connectors, 
 }
 
 /** In tests, a stand-in for the ElevenLabs server, run by Electron's own Node. */
-function connectorPresets(fake: string | undefined): ConnectorPreset[] {
-  if (!fake) return [ELEVENLABS]
-  return [{ ...ELEVENLABS, program: { name: 'electron-as-node', url: '' }, args: [fake], env: { ...ELEVENLABS.env, ELECTRON_RUN_AS_NODE: '1' } }]
+function connectorPresets(fake: string | undefined, fakeHosted: string | undefined): ConnectorPreset[] {
+  let preset = ELEVENLABS
+  if (fake) preset = { ...preset, program: { name: 'electron-as-node', url: '' }, args: [fake], env: { ...preset.env, ELECTRON_RUN_AS_NODE: '1' } }
+  if (fakeHosted) preset = { ...preset, hosted: { ...preset.hosted!, url: fakeHosted, fileHosts: ['127.0.0.1'] } }
+  return [preset]
 }
 
 function createWindow(): void {
@@ -213,8 +219,11 @@ if (!app.requestSingleInstanceLock()) {
       adapters.push(...catalogAdapters(catalog.agentsDir, adapters.map((a) => a.id)))
       const setups = new Setups(adapters, () => changed('setup'))
       const connectors = new Connectors({
-        db, secrets: new KeychainSecrets(join(dataDir, 'keys.json')), presets: connectorPresets(test('ENSEMBLE_FAKE_CONNECTOR')),
+        db, secrets: new KeychainSecrets(join(dataDir, 'keys.json')),
+        presets: connectorPresets(test('ENSEMBLE_FAKE_CONNECTOR'), test('ENSEMBLE_FAKE_HOSTED')),
         findProgram: (name) => (name === 'electron-as-node' ? process.execPath : findProgram(name)),
+        oauth: test('ENSEMBLE_TEST_CLIENT_ID') ? { metadataUrl: test('ENSEMBLE_TEST_CLIENT_ID')!, ports: OAUTH_PORTS } : ENSEMBLE_OAUTH,
+        openUrl: (url) => { void shell.openExternal(url.href) },
         onChange: () => changed('connectors')
       })
       const runner = new TaskRunner({

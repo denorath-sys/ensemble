@@ -127,7 +127,8 @@ export class Teamwork implements TeamTools<Member> {
     if (!connectors) throw new Refusal('That tool is not available.')
     const { tool, preset, ask } = await connectors.lookUp(name)
     if (!tool.paid || !ask) return connectors.call(name, args, this.folderOf(who))
-    this.o.questions.askToPay(who, `${preset.name}: ${preset.describe(name.slice(preset.id.length + 1), args)}`, { tool: name, args, cost: preset.cost })
+    const price = await connectors.estimate(name, args)
+    this.o.questions.askToPay(who, await connectors.describe(name, args), { tool: name, args, cost: price ? `${preset.cost} ${price}` : preset.cost })
     this.o.onChange(who.projectId)
     return 'This uses the user’s paid credits, so the user approves it first. End your turn now with one short sentence. You are continued with the result.'
   }

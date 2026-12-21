@@ -1,0 +1,14 @@
+{
+  "client_id": "PUBLISHED_ADDRESS_OF_THIS_FILE",
+  "client_name": "Ensemble",
+  "client_uri": "PUBLISHED_HOME_PAGE",
+  "redirect_uris": [
+    "http://127.0.0.1:47615/callback",
+    "http://127.0.0.1:47616/callback",
+    "http://127.0.0.1:47617/callback"
+  ],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none",
+  "application_type": "native"
+}
