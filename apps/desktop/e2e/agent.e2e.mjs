@@ -1,6 +1,7 @@
 // Connecting an agent and giving it work, with a stand-in CLI: no account, no usage.
 import assert from 'node:assert/strict'
-import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { appTest } from './harness.mjs'
 
@@ -69,11 +70,17 @@ await appTest('agent', async ({ launch, shot, chooseFolder, work, dataDir }) => 
   assert.ok(!existsSync(join(path, 'half.txt')))
 
   // Quit in the middle: the app asks, "Keep working" keeps it, and the work survives.
-  // Wait until the app itself shows the new run's step: then it has noted the agent's session,
-  // which the file alone does not prove on a slow computer.
+  // Quit only once the app has noted the new run's session, or there is nothing to go on with.
+  // The screen and the file are no proof: the stopped run above showed the same step and wrote the same file.
+  const sessions = () => {
+    const db = new DatabaseSync(join(dataDir, 'ensemble.db'), { readOnly: true })
+    try { return db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE external_id IS NOT NULL').get().n } finally { db.close() }
+  }
+  const before = sessions()
   await giveTask('SLOW again')
-  await page.getByRole('status').getByText('Writing half.txt').waitFor()
-  for (let i = 0; i < 100 && globSync(join(dataDir, 'worktrees/*/*/half.txt')).length === 0; i++) await page.waitForTimeout(50)
+  await button('Stop').waitFor()
+  for (let i = 0; i < 200 && sessions() === before; i++) await page.waitForTimeout(50)
+  assert.ok(sessions() > before, 'the new run was not noted')
   await app.evaluate(({ dialog, app }) => {
     globalThis.asked = 0
     dialog.showMessageBox = async () => ({ response: globalThis.asked++ === 0 ? 1 : 0, checkboxChecked: false })
