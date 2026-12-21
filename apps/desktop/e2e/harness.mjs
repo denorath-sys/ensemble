@@ -25,8 +25,7 @@ export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 
     async launch(env = {}) {
       const app = await _electron.launch({
         executablePath: createRequire(import.meta.url)('electron'),
-        // On Linux the keyring must be named; a test machine has no desktop that would choose it.
-        args: [appDir, `--user-data-dir=${dataDir}`, ...(process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : [])],
+        args: [appDir, `--user-data-dir=${dataDir}`],
         env: { ...process.env, ENSEMBLE_FAKE_AGENTS: fakes, FAKE_CLAUDE_HOME: temp, ...env },
         timeout: 20_000
       })

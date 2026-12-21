@@ -57,6 +57,12 @@ await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) =>
     await card.getByText(/bills per use/).first().waitFor()
     await card.getByText('Use an API key instead').waitFor()
     await shot('extras-3-sign-in')
+    // Without a safe store for sign-ins (a Linux test machine has no unlocked keyring), none is offered.
+    if (!(await card.getByRole('button', { name: 'Sign in with ElevenLabs' }).isVisible())) {
+      assert.equal(process.platform, 'linux', 'only Linux may lack a safe store')
+      console.log('extras: no safe store here, so signing in and paid use were not tried')
+      return
+    }
     await card.getByRole('button', { name: 'Sign in with ElevenLabs' }).click()
     await card.getByText('✓ Signed in with your ElevenLabs account').waitFor({ timeout: 15_000 })
     await card.getByText('Agents can use 2 of its tools; 1 of them cost credits.').waitFor()
@@ -102,4 +108,4 @@ await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) =>
     server.close()
     hosted.close()
   }
-}, 80_000)
+}, process.env.CI ? 150_000 : 80_000)

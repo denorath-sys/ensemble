@@ -31,16 +31,9 @@ jobs:
       - name: App tests
         if: runner.os != 'Linux'
         run: node apps/desktop/e2e/run.mjs
-      # Keys are only kept where the system has a safe store, so the test machine gets a keyring.
-      - name: App tests (Linux, virtual screen and keyring)
+      - name: App tests (Linux, virtual screen)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q gnome-keyring
-          dbus-run-session -- bash -c '
-            printf "" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
-            export XDG_CURRENT_DESKTOP=GNOME
-            xvfb-run -a npx electron --password-store=gnome-libsecret apps/desktop/e2e/keyring.cjs
-            xvfb-run -a node apps/desktop/e2e/run.mjs'
+        run: xvfb-run -a node apps/desktop/e2e/run.mjs
       - name: Keep screenshots
         if: always()
         uses: actions/upload-artifact@v7

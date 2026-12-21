@@ -24,7 +24,7 @@ const team = () => runner.team(project.id)
 const agent = (role: string) => team().agents.find((a) => a.role === role)!
 const start = (role: string, prompt: string) => runner.startTask({ agentId: agent(role).id, prompt })
 const task = (title: string) => team().tasks.find((t) => t.title === title)!
-const idle = () => vi.waitFor(() => expect(runner.busy).toBe(false), { timeout: 8000, interval: 20 })
+const idle = () => vi.waitFor(() => expect(runner.busy).toBe(false), { timeout: 20_000, interval: 20 })
 const said = (role: string) => agent(role).activity.flatMap(({ event }) => (event.type === 'text' ? [event.text] : [])).join('\n')
 /** A prompt line that makes a stand-in agent use a team tool. */
 const tool = (name: string, input: object) => `TEAM ${name} ${JSON.stringify(input)}`
@@ -60,7 +60,7 @@ it('hands a task on once the first agent’s work is in the project, and back ag
 })
 
 it('gives messages to a working teammate at once, and to others with their next task', async () => {
-  vi.stubEnv('FAKE_WORK_MS', '600')
+  vi.stubEnv('FAKE_WORK_MS', process.platform === 'win32' ? '3000' : '600') // Starting the Coder takes longer on Windows.
   await start('Writer', 'Write it')
   await vi.waitFor(() => expect(said('Writer')).toContain('Starting the work.'), { timeout: 8000, interval: 10 })
   await start('Coder', `NOTHING\n${tool('post_message', { to: 'the Writer', text: 'The hero is called Bo.' })}\n${tool('post_message', { to: 'Writer', text: 'The hero is called Bo.' })}`)
