@@ -12,6 +12,11 @@ const appDir = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '
 const shots = fileURLToPath(new URL('../../../e2e-output/', import.meta.url))
 const fakes = fileURLToPath(new URL('../../../packages/adapters/test', import.meta.url))
 
+/** Windows may hold the app's files for a while after it quits. A leftover temporary folder is no failure. */
+function removeTempFolder(temp) {
+  try { rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) } catch (error) { console.warn(`Could not remove ${temp}: ${error.code}`) }
+}
+
 export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 50_000) {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-e2e-')))
   const dataDir = join(temp, 'data')
@@ -50,7 +55,7 @@ export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 
   const deadline = setTimeout(() => {
     console.error(`${name}: FAILED, took too long`)
     kill()
-    rmSync(temp, { recursive: true, force: true })
+    removeTempFolder(temp)
     process.exit(1)
   }, limitMs)
 
@@ -66,6 +71,6 @@ export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 
     await Promise.race([current?.app.close().catch(() => {}), new Promise((r) => setTimeout(r, 4000))])
     kill()
     clearTimeout(deadline)
-    rmSync(temp, { recursive: true, force: true })
+    removeTempFolder(temp)
   }
 }
