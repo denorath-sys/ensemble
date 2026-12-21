@@ -1,7 +1,7 @@
 {
-  "client_id": "PUBLISHED_ADDRESS_OF_THIS_FILE",
+  "client_id": "https://denorath-sys.github.io/ensemble/oauth/client.json",
   "client_name": "Ensemble",
-  "client_uri": "PUBLISHED_HOME_PAGE",
+  "client_uri": "https://github.com/denorath-sys/ensemble",
   "redirect_uris": [
     "http://127.0.0.1:47615/callback",
     "http://127.0.0.1:47616/callback",
