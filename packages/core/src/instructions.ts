@@ -26,10 +26,13 @@ export async function writeTeamFiles(project: Project, team: Teammate[]): Promis
     const path = join(project.path, name)
     // A link leads to a file that may belong to something else.
     if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) continue
-    const before = existsSync(path) ? await readFile(path, 'utf8') : ''
+    const stored = existsSync(path) ? await readFile(path, 'utf8') : ''
+    // Git on Windows usually checks files out with CRLF line ends. Compare without them, and keep the file's own.
+    const crlf = stored.includes('\r\n')
+    const before = stored.replace(/\r\n/g, '\n')
     const after = withBlock(before, text(project, team))
     if (after === before || !(await isClean(project.path, name)) || (await isIgnored(project.path, name))) continue
-    await writeFile(path, after)
+    await writeFile(path, crlf ? after.replace(/\n/g, '\r\n') : after)
     changed.push(name)
   }
   if (changed.length) await commitOnly(project.path, changed, 'Team instructions updated')

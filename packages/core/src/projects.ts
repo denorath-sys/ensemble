@@ -90,13 +90,13 @@ export class ProjectStore {
 
   async openFolder(input: OpenFolderInput): Promise<OpenFolderResult> {
     const path = await usableFolder(input.path)
-    if (path === parse(path).root || path === realpathSync(homedir())) {
+    if (path === parse(path).root || path === realpathSync.native(homedir())) {
       throw new UserError('That folder is too broad. Choose the folder of one project.')
     }
 
     const known = this.db.prepare('SELECT id FROM projects WHERE path = ?').get(path) as { id: string } | undefined
     const root = await repoRoot(path)
-    if (root && relative(realpathSync(root), path) !== '') {
+    if (root && relative(realpathSync.native(root), path) !== '') {
       throw new UserError(`This folder is part of "${basename(root)}". Open that folder instead.`)
     }
 
@@ -191,7 +191,8 @@ export function folderName(name: string): string {
 async function usableFolder(path: string): Promise<string> {
   let real: string
   try {
-    real = realpathSync(path)
+    // The native call also expands Windows' short names (RUNNER~1), which git never uses.
+    real = realpathSync.native(path)
     if (!statSync(real).isDirectory()) throw new Error('not a folder')
   } catch {
     throw new UserError('That folder could not be found.')

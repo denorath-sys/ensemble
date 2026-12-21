@@ -85,6 +85,6 @@ it('combines the work of teammates that clash, without asking', async () => {
   git('-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-qam', 'mine')
   await idle()
   expect(task('Readme').status).toBe('done')
-  expect(readFileSync(join(project.path, 'README.md'), 'utf8')).toBe('both versions\n')
+  expect(readFileSync(join(project.path, 'README.md'), 'utf8').replace(/\r\n/g, '\n')).toBe('both versions\n')
 })
 

@@ -128,7 +128,7 @@ it('never merges a clash by itself, and lets the agent combine both sides', asyn
   writeFileSync(join(project.path, 'README.md'), 'my version\n')
   git(project.path, '-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-qam', 'mine')
   const untouched = () => {
-    expect(readFileSync(join(project.path, 'README.md'), 'utf8')).toBe('my version\n')
+    expect(readFileSync(join(project.path, 'README.md'), 'utf8').replace(/\r\n/g, '\n')).toBe('my version\n')
     expect(git(project.path, 'status', '--porcelain')).toBe('')
   }
   await idle()

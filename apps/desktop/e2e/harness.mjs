@@ -30,6 +30,8 @@ export async function appTest(name, steps, limitMs = 50_000) {
         timeout: 20_000
       })
       const page = await app.firstWindow()
+      // The same size everywhere, also on small screens such as the test machines' (1024 wide).
+      await page.setViewportSize({ width: 1180, height: 760 })
       page.setDefaultTimeout(8_000)
       page.on('pageerror', (e) => problems.push(e.message))
       page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(m.text()) })

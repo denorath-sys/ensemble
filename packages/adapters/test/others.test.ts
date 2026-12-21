@@ -164,7 +164,8 @@ describe('ACP agents', () => {
     for (const result of [open, script, app]) expect(result.stderr).toMatch(/not permitted/)
   })
 
-  it('quotes paths in the sandbox rules, and hides other agents’ sign-ins', () => {
+  // The sandbox is macOS's; its rules are only made there.
+  it.runIf(process.platform === 'darwin')('quotes paths in the sandbox rules, and hides other agents’ sign-ins', () => {
     const { args } = confine('/bin/x', ['acp'], { workdir: '/a "b', protectedPaths: [], dataDirs: ['.gemini'], settings: [] })
     expect(args[1]).toContain('(subpath "/a \\"b")')
     const hidden = args[1]!.split('\n').find((l) => l.startsWith('(deny file-read*'))!
