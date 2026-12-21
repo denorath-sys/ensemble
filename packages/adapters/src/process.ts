@@ -1,10 +1,16 @@
 import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptions } from 'node:child_process'
+import { spawn as spawnOnWindows } from 'cross-spawn'
 
 const windows = process.platform === 'win32'
 
-/** Starts a CLI in its own process group, so stop() also ends what it started. */
+/**
+ * Starts a CLI in its own process group, so stop() also ends what it started.
+ * Windows cannot start npm's `.cmd` launchers or `#!` scripts by itself; cross-spawn does that,
+ * quoting each argument for cmd.exe, so arguments are never read as commands.
+ */
 export function spawnCli(file: string, args: string[], options: SpawnOptions = {}): ChildProcessWithoutNullStreams {
-  const child = spawn(file, args, { ...options, stdio: 'pipe', detached: !windows, windowsHide: true })
+  const start = windows ? spawnOnWindows : spawn
+  const child = start(file, args, { ...options, stdio: 'pipe', detached: !windows, windowsHide: true })
   child.stdin.on('error', () => {}) // The CLI may exit before reading everything.
   return child as ChildProcessWithoutNullStreams
 }

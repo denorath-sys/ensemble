@@ -36,7 +36,7 @@ export async function appTest(name, steps, limitMs = 50_000) {
       current = { app, page }
       return current
     },
-    shot: (file) => current.page.screenshot({ path: join(shots, `${file}.png`) }),
+    shot: async (file) => { await current?.page.screenshot({ path: join(shots, `${file}.png`) }) },
     chooseFolder: (path) => current.app.evaluate(({ dialog }, p) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] })
     }, path)

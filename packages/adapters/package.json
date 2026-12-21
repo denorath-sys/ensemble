@@ -10,5 +10,8 @@
   },
   "devDependencies": {
     "@ensemble/mcp-server": "0.1.0"
+  },
+  "dependencies": {
+    "cross-spawn": "^8.0.0"
   }
 }
