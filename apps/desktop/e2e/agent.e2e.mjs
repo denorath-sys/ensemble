@@ -69,9 +69,10 @@ await appTest('agent', async ({ launch, shot, chooseFolder, work, dataDir }) => 
   assert.ok(!existsSync(join(path, 'half.txt')))
 
   // Quit in the middle: the app asks, "Keep working" keeps it, and the work survives.
-  // The last run's steps are still on screen, so wait for the new file itself.
+  // Wait until the app itself shows the new run's step: then it has noted the agent's session,
+  // which the file alone does not prove on a slow computer.
   await giveTask('SLOW again')
-  await button('Stop').waitFor()
+  await page.getByRole('status').getByText('Writing half.txt').waitFor()
   for (let i = 0; i < 100 && globSync(join(dataDir, 'worktrees/*/*/half.txt')).length === 0; i++) await page.waitForTimeout(50)
   await app.evaluate(({ dialog, app }) => {
     globalThis.asked = 0
