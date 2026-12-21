@@ -34,7 +34,7 @@ export function Catalog({ onError }: { onError: (message: string) => void }) {
     void load(false)
   }
 
-  if (!view) return <section className="catalog"><h2>Agent catalogue</h2><p role="status">Loading the catalogue…</p></section>
+  if (!view) return <section className="catalog"><p role="status">Loading the catalogue…</p></section>
 
   const groups: [string, string, Entry[]][] = [
     ['Can be added', 'Ensemble talks to them through ACP, an open protocol for coding agents. “Tested” means Ensemble has run a real task with it.',
@@ -47,7 +47,7 @@ export function Catalog({ onError }: { onError: (message: string) => void }) {
   return (
     <section className="catalog">
       <div className="between">
-        <h2>Agent catalogue</h2>
+        <p className="hint">More agents that speak ACP, an open protocol for coding agents.</p>
         <button disabled={busy} onClick={() => load(true)}>Check for new agents</button>
       </div>
       <p className="hint">
@@ -56,7 +56,7 @@ export function Catalog({ onError }: { onError: (message: string) => void }) {
       </p>
       {added && (
         <p className="notice" role="status">
-          {added} is added. Open a project and connect it under “Connect an agent”, then add it to the team.
+          {added} is added. Connect it under “Your agents”, then add it to a project’s team.
         </p>
       )}
       {groups.map(([title, about, entries]) => entries.length > 0 && (

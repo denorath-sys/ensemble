@@ -152,6 +152,40 @@ export const MIGRATIONS: readonly string[] = [
     ask INTEGER NOT NULL DEFAULT 1 CHECK (ask IN (0,1)),
     created_at INTEGER NOT NULL
   ) STRICT;
+  `,
+  `
+  -- A conversation. Agents only read here: nothing in the folder changes.
+  -- With a project it reads that project's folder; without one, an empty folder of its own.
+  CREATE TABLE chats (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    with_adapters TEXT NOT NULL DEFAULT '[]',  -- JSON array: who the next message goes to
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  ) STRICT;
+
+  -- Each agent's own session in a chat, so it remembers the conversation.
+  CREATE TABLE chat_agents (
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    adapter TEXT NOT NULL,
+    external_id TEXT,
+    seen_id INTEGER NOT NULL DEFAULT 0,      -- the last message it was told about
+    PRIMARY KEY (chat_id, adapter)
+  ) STRICT;
+
+  CREATE TABLE chat_messages (
+    id INTEGER PRIMARY KEY,
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    adapter TEXT,                            -- NULL: the user
+    reply_to INTEGER REFERENCES chat_messages(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    step TEXT,                               -- what the agent is doing while it answers
+    status TEXT NOT NULL CHECK (status IN ('done','working','failed','stopped')),
+    created_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX chat_messages_by_chat ON chat_messages(chat_id, id);
   `
 ]
 

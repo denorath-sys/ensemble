@@ -1,6 +1,6 @@
 # Ensemble: plan
 
-Status: **approved 2026-12-20**. Milestone 1 is built. Milestones 2 and 3 are built and tested. Claude Code, Antigravity, OpenCode and Codex did real tasks. Milestones 4, 5 and 6 are built and tested; a real catalogue agent and the real ElevenLabs server are still to be tried (see DECISIONS.md). The user is at sea and cannot test, so Claude does the testing. Written 2026-12-20.
+Status: **approved 2026-12-20**. Milestone 1 is built. Milestones 2 and 3 are built and tested. Claude Code, Antigravity, OpenCode and Codex did real tasks. Milestones 4, 5 and 6 are built and tested, and the window was rebuilt as a chat with a "just talk" mode (2026-12-21); a real catalogue agent and the real ElevenLabs server are still to be tried (see DECISIONS.md). The user is at sea and cannot test, so Claude does the testing. Written 2026-12-20.
 
 ## 1. This Mac
 
@@ -96,7 +96,7 @@ Claude Code's `--bare` flag is ruled out: it ignores subscription sign-in.
 - A rollback adds a new commit that restores the old state. History is never erased, so a rollback can itself be undone.
 - "Fully automatic" means no questions about the project. Agents still stay inside their worktree, and we never use the CLIs' skip-all-permissions flags.
 - Tables: `projects`, `agents`, `sessions`, `tasks`, `messages`, `approvals`, `checkpoints`, `events`, `usage_samples`.
-- npm workspaces, Vitest, Apache-2.0 for the core.
+- npm workspaces, Vitest. Licence: GPL-3.0-or-later (changed from Apache-2.0 on 2026-12-21, see DECISIONS.md).
 
 ## 4. Milestones
 
@@ -108,6 +108,7 @@ Claude Code's `--bare` flag is ruled out: it ignores subscription sign-in.
 | 4 | Team MCP server, generated instruction files | Two agents hand a task to each other on a toy project |
 | 5 | Manager agent, three approval levels, checkpoints, rollback | One sentence in, a small app out; then roll back one step |
 | 6 | Agent catalogue screen, estimate screen, connector screen with ElevenLabs | Add one new agent from the catalogue; add your key, approve one sound, see the cost warning |
+| 6b | New chat-style window from `design/mockups`; just talking with one or several agents; GPL-3.0 | Ask three models one question and compare |
 | 7 | Packaging for macOS, Windows, Linux, README | Install from the packaged file |
 
 Each stop ends with a short summary of what works, what does not and what to test. Adapter tests run against the fake agent, so they use none of your plans.

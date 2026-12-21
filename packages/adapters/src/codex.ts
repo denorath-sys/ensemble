@@ -111,7 +111,10 @@ class CodexRun extends CliRun {
       threadId: this.threadId,
       input: input(prompt),
       // Write access for this turn: the work folder and the system's own temp folder, no network.
-      sandboxPolicy: { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: true }
+      // A conversation may only read.
+      sandboxPolicy: this.options.readOnly
+        ? { type: 'readOnly', networkAccess: false }
+        : { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: true }
     })
     this.turnId = String(object(started.turn).id)
   }

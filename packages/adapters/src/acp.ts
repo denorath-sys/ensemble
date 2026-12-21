@@ -183,7 +183,9 @@ class AcpRun extends CliRun {
   constructor(preset: Preset, file: string, options: StartOptions) {
     const confined = canConfine()
     const args = [...(preset.launch?.args ?? []), ...preset.args, ...(confined ? [] : (preset.fallbackArgs ?? []))]
-    const command = confined ? confine(file, args, { ...preset, ...options }) : { file, args }
+    // In a conversation the work folder is protected too, so nothing in it can change.
+    const protectedPaths = options.readOnly ? [...options.protectedPaths, options.workdir] : options.protectedPaths
+    const command = confined ? confine(file, args, { ...preset, ...options, protectedPaths }) : { file, args }
     super(preset.name, command.file, command.args, options.workdir, { ...preset.launch?.env, ...preset.env })
     this.preset = preset
     this.options = options
@@ -229,7 +231,7 @@ class AcpRun extends CliRun {
     this.events.push({ type: 'started', externalId: sessionId, model, cliVersion: text(object(hello.agentInfo).version) })
 
     // The protocol has no place for instructions, so they go in front of the first message.
-    this.queue.unshift(`${instructions}\n\nYour task:\n${prompt}`)
+    this.queue.unshift(`${instructions}\n\n${this.options.readOnly ? 'The user says' : 'Your task'}:\n${prompt}`)
     let inputTokens: number | null = null
     let outputTokens: number | null = null
     let reminders = 0
@@ -286,7 +288,7 @@ class AcpRun extends CliRun {
   private answer(params: Json): Json {
     const call = object(params.toolCall)
     const options = list(params.options)
-    const allowed = isAllowed(call, this.options.workdir, this.confined)
+    const allowed = isAllowed(call, this.options.workdir, this.confined, this.options.readOnly)
     const option = options.find((o) => o.kind === (allowed ? 'allow_once' : 'reject_once'))
     if (!allowed) {
       this.flush()
@@ -311,11 +313,12 @@ const CHANGES = ['edit', 'delete', 'move']
 const KNOWN = [...CHANGES, 'execute', 'read', 'search', 'fetch', 'think']
 
 /** Work inside the folder is fine. Commands need a sandbox around them. Everything else is refused. */
-export function isAllowed(call: Json, workdir: string, sandboxed: boolean): boolean {
+export function isAllowed(call: Json, workdir: string, sandboxed: boolean, readOnly = false): boolean {
   // Antigravity also offers the tool servers from the user's own settings. Only the team's is fine.
-  if (call.name === 'call_mcp_tool') return object(call.rawInput).ServerName === TEAM
+  if (call.name === 'call_mcp_tool') return !readOnly && object(call.rawInput).ServerName === TEAM
   const kind = String(call.kind)
   if (!KNOWN.includes(kind)) return false
+  if (readOnly && (kind === 'execute' || CHANGES.includes(kind))) return false
   const places = list(call.locations).map((l) => String(l.path))
   if (!places.every((path) => isInside(path, workdir))) return false
   if (kind === 'execute') return sandboxed

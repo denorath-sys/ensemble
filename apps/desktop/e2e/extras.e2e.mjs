@@ -37,7 +37,8 @@ await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) =>
     await page.setViewportSize({ width: 1180, height: 1100 })
 
     // The catalogue: one agent can be added, the others say why not.
-    await button('Agent catalogue').click()
+    await page.locator('.sidebar').getByRole('button', { name: 'Agents' }).click()
+    await page.getByRole('tab', { name: 'Catalogue' }).click()
     const fake = page.getByRole('listitem', { name: 'Fake Agent' })
     await fake.waitFor()
     await page.getByRole('listitem', { name: 'Amp' }).getByText(/maker’s own program/).waitFor()
@@ -51,7 +52,7 @@ await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) =>
     await fake.getByText('✓ Added').waitFor()
 
     // A paid tool: the cost is said first. Signing in goes through the service's own page.
-    await button('Paid tools').click()
+    await page.getByRole('tab', { name: 'Paid tools' }).click()
     const card = page.getByRole('article', { name: 'ElevenLabs connection' })
     await card.getByText(/bills per use/).first().waitFor()
     await card.getByText('Use an API key instead').waitFor()
@@ -64,25 +65,29 @@ await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) =>
     assert.ok(keys.includes('connector:elevenlabs:account') && !keys.includes('at_'), 'the sign-in is stored encrypted')
 
     // The new agent signs in through its own flow, then joins a team.
-    await button('New project').first().click()
+    await page.getByRole('tab', { name: 'Your agents' }).click()
+    await button('Connect Fake Agent').click()
+    await page.getByRole('article', { name: 'Fake Agent setup' }).getByText('✓ Connected').waitFor({ timeout: 15_000 })
+    await shot('extras-4b-agents')
+    await button('New project').click()
     await page.getByLabel('Name').fill('Harbour')
-    await page.getByLabel(/What|Goal/).first().fill('A game with sounds')
+    await page.getByLabel('What do you want to make?').fill('A game with sounds')
     await chooseFolder(work)
     await button('Change…').click()
     await button('Create project').click()
-    await button('Connect Fake Agent').click()
-    await page.getByRole('article', { name: 'Fake Agent setup' }).getByText('✓ Connected').waitFor({ timeout: 15_000 })
+    await button('+ Add someone').click()
     await page.getByLabel('Agent', { exact: true }).selectOption({ label: 'Fake Agent' })
     await page.getByLabel('Role').fill('Sound designer')
     await button('Add to team').click()
 
     // The estimate names the paid tool. The paid use waits for the user.
-    const box = page.getByLabel('Give a task')
+    await page.getByRole('group', { name: 'Sound designer, Fake Agent' }).waitFor()
+    const box = page.getByRole('textbox', { name: 'Give a task' })
     await box.fill(`Add a door sound\nTEAM elevenlabs_creative_generate_in_flow {"prompt":"Door creak","node_type":"sfx","model_id":"eleven_text_to_sound_v3"}`)
     await page.getByText('What this may use').click()
     await page.locator('.estimate').getByText('bills per use. Each use waits for your OK.', { exact: false }).waitFor()
     await page.locator('.estimate').getByText('no estimate yet', { exact: false }).waitFor()
-    await button('Start task').click()
+    await button('Send').click()
     const paid = page.getByRole('article', { name: 'Paid use for the Sound designer' })
     await paid.getByText('ElevenLabs: Make the sound “Door creak”').waitFor({ timeout: 15_000 })
     await paid.getByText('This one costs about 41 credits.', { exact: false }).waitFor()

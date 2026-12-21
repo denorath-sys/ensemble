@@ -1,7 +1,7 @@
 import type { CatalogEntry } from '@ensemble/adapters'
 import type { SetupStatus, UsageLimit } from '@ensemble/adapters/types'
 import type {
-  AddAgentInput, ApprovalLevel, ConnectorView, Estimate, CreateProjectInput, OpenFolderInput, OpenFolderResult, ProjectDetail, ProjectSummary,
+  AddAgentInput, ApprovalLevel, Chat, ChatSummary, ConnectorView, NewChatInput, SendChatInput, Estimate, CreateProjectInput, OpenFolderInput, OpenFolderResult, ProjectDetail, ProjectSummary,
   StartTaskInput, StartTaskResult, Team
 } from '@ensemble/core/types'
 
@@ -15,6 +15,11 @@ export interface AgentSetup extends SetupStatus {
   problem: string | null
 }
 
+/** A project in the sidebar, with whether its team is busy or waits for the user. */
+export interface ProjectItem extends ProjectSummary {
+  state: 'working' | 'asks' | null
+}
+
 /** The ACP registry as the window shows it. */
 export interface CatalogView {
   entries: (CatalogEntry & { installed: boolean; installing: boolean })[]
@@ -25,7 +30,7 @@ export interface CatalogView {
 
 /** Everything the window may ask the app to do. */
 export interface EnsembleApi {
-  listProjects(): Promise<ProjectSummary[]>
+  listProjects(): Promise<ProjectItem[]>
   openProject(id: string): Promise<ProjectDetail>
   createProject(input: CreateProjectInput): Promise<ProjectDetail>
   openFolder(input: OpenFolderInput): Promise<OpenFolderResult>
@@ -62,6 +67,16 @@ export interface EnsembleApi {
   signOutConnector(id: string): Promise<void>
   /** Opens a web page in the browser. Only https. */
   openLink(url: string): Promise<void>
+  listChats(): Promise<ChatSummary[]>
+  getChat(id: string): Promise<Chat>
+  /** The newest conversation about a project, if there is one. */
+  getProjectChat(projectId: string): Promise<Chat | null>
+  newChat(input: NewChatInput): Promise<Chat>
+  sendChat(input: SendChatInput): Promise<Chat>
+  /** Who the next message goes to. */
+  chooseChatAgents(chatId: string, adapters: string[]): Promise<Chat>
+  stopChat(chatId: string): Promise<void>
+  removeChat(chatId: string): Promise<void>
 }
 
 export const API_METHODS = [
@@ -72,10 +87,11 @@ export const API_METHODS = [
   'getSetups', 'installAgent', 'signIn', 'reopenSignIn', 'cancelSignIn',
   'getCatalog', 'installFromCatalog', 'getEstimates',
   'getConnectors', 'setConnectorKey', 'removeConnectorKey', 'setConnectorAsk', 'installConnectorProgram', 'openLink',
-  'signInConnector', 'cancelConnectorSignIn', 'signOutConnector'
+  'signInConnector', 'cancelConnectorSignIn', 'signOutConnector',
+  'listChats', 'getChat', 'getProjectChat', 'newChat', 'sendChat', 'chooseChatAgents', 'stopChat', 'removeChat'
 ] as const satisfies readonly (keyof EnsembleApi)[]
 
-/** Sent to the window when something changed: a project id, 'setup' or 'connectors'. */
+/** Sent to the window when something changed: a project or chat id, 'chats', 'setup', 'catalog' or 'connectors'. */
 export const CHANGED = 'changed'
 
 /** Electron rewrites thrown errors, so results cross the bridge in an envelope. */

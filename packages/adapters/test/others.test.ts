@@ -115,6 +115,17 @@ describe('ACP agents', () => {
     expect(events.at(-1)).toMatchObject({ message: 'Blocked.' })
   })
 
+  it('only reads in a conversation, and goes on with the same session', async () => {
+    for (const adapter of [codex, opencode]) {
+      const first = await collect(await adapter!.start({ ...options('TALK hello'), readOnly: true }))
+      expect(existsSync(join(work, 'talk.txt'))).toBe(false)
+      const id = first.find((e) => e.type === 'started')!
+      const again = await collect(await adapter!.start({ ...options('TALK more'), readOnly: true, resume: id.type === 'started' ? id.externalId : '' }))
+      expect(first.at(-1)).toMatchObject({ outcome: 'ok', message: expect.stringMatching(/^First, .* says: hello$/) })
+      expect(again.at(-1)).toMatchObject({ outcome: 'ok', message: expect.stringMatching(/^Again, .* says: more$/) })
+    }
+  })
+
   it('decides what is allowed', () => {
     const at = (kind: string, path?: string) => ({ kind, locations: path ? [{ path }] : [] })
     expect(isAllowed(at('edit', '/w/a.txt'), '/w', false)).toBe(true)
@@ -125,6 +136,11 @@ describe('ACP agents', () => {
     expect(isAllowed(at('execute', '/w'), '/w', false)).toBe(false)
     expect(isAllowed(at('execute', '/w'), '/w', true)).toBe(true)
     expect(isAllowed(at('switch_mode'), '/w', true)).toBe(false)
+    // A conversation reads only.
+    expect(isAllowed(at('read', '/w/a.txt'), '/w', true, true)).toBe(true)
+    expect(isAllowed(at('edit', '/w/a.txt'), '/w', true, true)).toBe(false)
+    expect(isAllowed(at('execute', '/w'), '/w', true, true)).toBe(false)
+    expect(isAllowed({ name: 'call_mcp_tool', rawInput: { ServerName: 'ensemble' } }, '/w', true, true)).toBe(false)
   })
 
   it('shows a call once, when its details are known', () => {

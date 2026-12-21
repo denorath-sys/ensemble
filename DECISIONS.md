@@ -173,3 +173,44 @@ Connections checked with real programs: Claude Code 2.1.353, Antigravity 1.6.1, 
 - If the app closes while an approved paid use runs, the result is lost and the card is shown again. Approving again would pay again.
 - The estimate counts tasks, but a request to the manager becomes several tasks. It says so; a per-request figure needs more history.
 
+
+## New window and chat (2026-12-21)
+
+The user asked for a window that feels like the AI desktop apps people know, and for a way to just talk. Built from the drawings in `design/mockups`, approved by the user.
+
+### The window
+
+- **A project is one conversation.** Each request is a message from the user; the agent's answer, the tasks it became and their states follow it. Questions and paid uses are cards in the stream. Messages between agents are short lines in it.
+- **The side panel holds the team, the folder and the checkpoints.** Under 1080 pixels it folds away behind a "Team" button.
+- **The goal, the approval level, "Show folder" and "Remove from list" moved into a project menu** behind the level shown at the top ("Asks you about big decisions").
+- **Connecting agents moved to one Agents page**, with the catalogue and the paid tools as tabs. A project with no team suggests one, or sends the user there.
+- **The start screen is a new project**: "What shall the team make?", a name, the folder, the suggested team and the approval level.
+- **Light or dark follows the system**, and can be fixed in Settings. The look is Ensemble's own (green accent), not any provider's.
+- **Agents' answers are shown with a small Markdown reader of our own** (paragraphs, lists, headings, code, bold, italic). Nothing is ever shown as HTML.
+
+### Just talking
+
+- **"Just talk" never changes anything.** Each adapter runs its CLI in a read-only mode, checked against the CLIs on this Mac:
+  - Claude Code gets only `Read, Glob, Grep, WebSearch` (`--tools`; the names were checked in the init message of 2.1.353, signed out, no usage). Writing is not offered at all.
+  - Codex gets the `readOnly` sandbox policy for the turn (from the protocol schema of codex-cli 0.179.0).
+  - ACP agents: every edit, delete, move and command is refused, the team's tools are not offered, and on macOS the folder itself is write-protected in Ensemble's sandbox.
+- **Each agent keeps its own session per chat** (`--resume`, `thread/resume`, `session/resume`), so it remembers the conversation. An agent that missed part of it (because the user asked another model) is told the last 20 messages it did not see.
+- **Asking several at once** sends the same message to each, and shows the answers side by side. "Continue with X" makes X the only one for the next message. Each answer uses that agent's own plan.
+- **Chats about a project read its folder.** Chats of their own get an empty folder in Ensemble's data folder, removed with the chat.
+- **"Make this a project"** opens the start screen with the chat's first question as the goal.
+- Tables: `chats`, `chat_agents`, `chat_messages` (migration 8).
+
+### Licence
+
+- **GPL-3.0-or-later instead of Apache-2.0**, the user's choice. Anyone may use, change and share Ensemble, and changed versions they share must stay open. The paid parts planned for later (templates, team features, themes) can live in a separate closed repository because the user owns the copyright. AGPL-3.0 was mentioned as an option for a future remote mobile version; it can still be chosen before the repository is published.
+
+### Checked
+
+- Unit tests: read-only conversations in all three adapters (nothing written, sessions continued), the chats module (one agent, three at once, catching up, a project chat, stopping, recovery after a restart).
+- App tests: all earlier tests rewritten for the new window, plus a chat test: three models compared, continue with one, make it a project, delete it, and talk about a project with and without a team.
+
+### Known gaps
+
+- Answers appear when an agent finishes a message, not word by word.
+- A chat cannot be renamed yet, and project chats are one conversation per project.
+- Real agents have not answered a chat yet; only the stand-ins have. The flags were checked against the real programs without using any plan.

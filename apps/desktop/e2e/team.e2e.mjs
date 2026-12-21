@@ -11,27 +11,27 @@ await appTest('team', async ({ launch, shot, chooseFolder, work, dataDir }) => {
   const tasks = page.locator('.tasks')
   const tool = (name, input) => `TEAM ${name} ${JSON.stringify(input)}`
 
-  await button('New project').first().click()
   await page.getByLabel('Name').fill('Harbour')
   await page.getByLabel('Every step').check()
   await chooseFolder(work)
   await button('Change…').click()
   await button('Create project').click()
+  await button('+ Add someone').click()
   for (const [name, role] of [['Claude Code', 'Coder'], ['OpenCode', 'Writer']]) {
     await page.getByLabel('Agent', { exact: true }).selectOption({ label: name })
     await page.getByLabel('Role').fill(role)
     await button('Add to team').click()
-    await page.getByRole('article', { name: `${role}, ${name}` }).waitFor()
+    await page.getByRole('group', { name: `${role}, ${name}` }).waitFor()
   }
 
   // The Coder tells the Writer something and hands two tasks on. They wait for it, then for the user.
   const hand = (title) => tool('hand_off_task', { to: 'Writer', title, instructions: title })
-  await page.getByLabel('Give a task').fill(
+  await page.getByRole('textbox', { name: 'Give a task' }).fill(
     ['Make the page', tool('post_message', { to: 'Writer', text: 'The page has room for two sentences.' }), hand('Write the two sentences'), hand('Translate them')].join('\n'))
   await page.getByLabel('To', { exact: true }).selectOption({ label: 'Coder (Claude Code)' })
-  await button('Start task').click()
+  await button('Send').click()
   await tasks.getByText('Starts after the Coder’s task is done').first().waitFor()
-  await page.locator('.messages').getByText('The page has room for two sentences.').waitFor()
+  await page.locator('.note-line').getByText('The page has room for two sentences.').waitFor()
   await page.setViewportSize({ width: 1180, height: 1500 })
   await shot('team-1-handed')
   await tasks.getByText('Waiting for your OK').first().waitFor()
@@ -46,10 +46,13 @@ await appTest('team', async ({ launch, shot, chooseFolder, work, dataDir }) => {
   assert.match(readFileSync(join(work, 'Harbour/AGENTS.md'), 'utf8'), /- Coder \(Claude Code\)\n- Writer \(OpenCode\)/)
 
   // Fully automatic: the next one starts without asking.
+  await button('Project settings').click()
   await page.getByLabel('Fully automatic').click() // Shown as chosen once it is saved.
+  await button('Works on its own').waitFor()
+  await page.keyboard.press('Escape')
   await page.getByLabel('To', { exact: true }).selectOption({ label: 'Coder (Claude Code)' })
-  await page.getByLabel('Give a task').fill(`Make it blue\n${hand('Describe the colour')}`)
-  await button('Start task').click()
+  await page.getByRole('textbox', { name: 'Give a task' }).fill(`Make it blue\n${hand('Describe the colour')}`)
+  await button('Send').click()
   await tasks.locator('li', { hasText: 'Describe the colour' }).getByText('Done').waitFor()
   await shot('team-3-done')
 })

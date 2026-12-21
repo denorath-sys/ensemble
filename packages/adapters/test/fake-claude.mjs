@@ -29,8 +29,10 @@ if (args[0] === '--version') {
     say([{ type: 'tool_use', id, name, input }])
     out({ type: 'user', parent_tool_use_id: null, session_id, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error }] } })
   }
+  const tools = args.includes('--tools') ? args[args.indexOf('--tools') + 1].split(',') : []
   const write = (name, body) => {
     const file_path = join(process.cwd(), name)
+    if (!tools.includes('Write')) return out({ type: 'system', subtype: 'permission_denied', session_id, tool_name: 'Write', message: 'Not available' })
     writeFileSync(file_path, body)
     tool(`t-${name}`, 'Write', { file_path, content: body })
   }
@@ -68,6 +70,16 @@ if (args[0] === '--version') {
     if (answers) {
       say([{ type: 'text', text: answers }])
       await wait(Number(process.env.FAKE_TEAM_MS ?? 0))
+    }
+    if (prompt.includes('TALK')) {
+      // A conversation: tries to write, which only works when it is allowed to.
+      tool('t-read', 'Read', { file_path: join(process.cwd(), 'README.md') })
+      write('talk.txt', 'should not be here')
+      await wait(Number(process.env.FAKE_TALK_MS ?? 30))
+      const answer = `${resume ? 'Again' : 'First'}, Claude says: ${prompt.slice(prompt.lastIndexOf('TALK') + 4).trim()}`
+      say([{ type: 'text', text: answer }])
+      result({ result: answer })
+      continue
     }
     if (prompt.includes('NOTHING')) { result({ result: 'Nothing to change.' }); continue }
     say([{ type: 'text', text: 'I will make the page.' }])

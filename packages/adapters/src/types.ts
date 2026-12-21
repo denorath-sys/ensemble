@@ -44,6 +44,8 @@ export interface StartOptions {
   team?: { url: string; token: string }
   /** Continue this earlier session instead of starting a new one. */
   resume?: string
+  /** A conversation: the agent may read and search, but changes no file and runs no command. */
+  readOnly?: boolean
 }
 
 export interface AgentRun {

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -81,6 +81,22 @@ describe('run', () => {
   it('continues an earlier session', async () => {
     const events = await collect(await adapter.start({ ...options('NOTHING'), resume: 'abc' }))
     expect(events[0]).toMatchObject({ type: 'started', externalId: 'abc' })
+  })
+})
+
+describe('conversation', () => {
+  it('only reads, and goes on with the same session', async () => {
+    const first = await collect(await adapter.start({ ...options('TALK names please'), readOnly: true }))
+    expect(first.some((e) => e.type === 'denied' && e.tool === 'Write')).toBe(true)
+    expect(existsSync(join(dir, 'talk.txt'))).toBe(false)
+    expect(first.at(-1)).toMatchObject({ outcome: 'ok', message: 'First, Claude says: names please' })
+    const again = await collect(await adapter.start({ ...options('TALK more'), readOnly: true, resume: 'abc' }))
+    expect(again.at(-1)).toMatchObject({ message: 'Again, Claude says: more' })
+  })
+
+  it('offers reading and searching tools only', () => {
+    const args = buildArgs({ ...options('x'), readOnly: true })
+    expect(args[args.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,WebSearch')
   })
 })
 

@@ -593,7 +593,7 @@ export class TaskRunner {
     }
     const waits = waitsFor()
     return {
-      id: row.id, agentId: row.assignee_id, agentRole: row.agent_role, title: row.title, status: row.status, result: row.result, createdAt: row.created_at,
+      id: row.id, agentId: row.assignee_id, agentRole: row.agent_role, title: row.title, description: row.description, status: row.status, result: row.result, createdAt: row.created_at,
       requestId: order.requestOf(step), from: row.parent_role, waitsFor: waits,
       after: missing && missing.id !== step.parentId ? missing.row.title : null,
       canContinue: row.agent_removed === null && (step.status === 'blocked' ? waits === null : step.status === 'in_review' && waits === 'user')

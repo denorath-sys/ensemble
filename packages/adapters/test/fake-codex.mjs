@@ -19,7 +19,7 @@ else if (args.join(' ') === 'login status') {
   await wait(Number(process.env.FAKE_LOGIN_MS ?? 200))
   writeFileSync(marker, '')
 } else {
-  let thread, team
+  let thread, team, resumed = false
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line)
     if (method === 'initialize') send({ id, result: { userAgent: 'fake' } })
@@ -29,6 +29,7 @@ else if (args.join(' ') === 'login status') {
     if (method === 'thread/start' || method === 'thread/resume') {
       if (params.sandbox !== 'read-only') throw new Error('would mark the folder as trusted')
       thread = params.threadId ?? 'thread-1'
+      resumed = method === 'thread/resume'
       const server = params.config?.mcp_servers.ensemble
       if (server) team = { url: server.url, token: process.env[server.bearer_token_env_var] }
       send({ id, result: { model: 'fake-gpt', thread: { id: thread, cliVersion: '9.9.9' } } })
@@ -43,6 +44,13 @@ else if (args.join(' ') === 'login status') {
       send({ id, result: { turn } })
       if (prompt.includes('FAIL')) {
         send({ method: 'turn/completed', params: { threadId: thread, turn: { ...turn, status: 'failed', error: { message: 'You hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' } } } })
+        continue
+      }
+      if (prompt.includes('TALK')) {
+        if (params.sandboxPolicy.type !== 'readOnly') writeFileSync(join(process.cwd(), 'talk.txt'), 'should not be here')
+        await wait(Number(process.env.FAKE_TALK_MS ?? 30))
+        item({ type: 'agentMessage', id: 'i9', text: `${resumed ? 'Again' : 'First'}, Codex says: ${prompt.slice(prompt.lastIndexOf('TALK') + 4).trim()}` })
+        send({ method: 'turn/completed', params: { threadId: thread, turn: { ...turn, status: 'completed' } } })
         continue
       }
       const answers = await useTeam(prompt, team)

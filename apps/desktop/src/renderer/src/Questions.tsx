@@ -1,51 +1,47 @@
 import type { Question } from '@ensemble/core/types'
 import { useState, type FormEvent } from 'react'
 import { api } from './api'
+import { Avatar } from './Avatar'
 
-interface Props {
-  questions: Question[]
-  run: (work: () => Promise<void>) => Promise<void>
-}
+type Run = (work: () => Promise<void>) => Promise<void>
 
 const DECIDE = 'Decide this yourself. Choose what fits the goal best, and say at the end what you chose.'
 
-/** What the agents want to know. They go on as soon as there is an answer. */
-export function Questions({ questions, run }: Props) {
+/** Something an agent wants from the user, in the stream. The agent goes on as soon as there is an answer. */
+export function QuestionCard({ question, program, run }: { question: Question; program: string; run: Run }) {
   return (
-    <section className="questions" aria-label="Questions for you">
-      <h3>{questions.every((q) => q.cost) ? 'Waiting for your OK' : questions.length === 1 ? 'A question for you' : 'Questions for you'}</h3>
-      {questions.map((q) => <QuestionView key={q.id} question={q} run={run} />)}
-    </section>
+    <div className="msg">
+      <Avatar name={question.agentRole} />
+      <div className="body">
+        <div className="who">{question.agentRole} <small>{program}</small></div>
+        {question.cost ? <PaidUse question={question} run={run} /> : <Ask question={question} run={run} />}
+      </div>
+    </div>
   )
 }
 
-function QuestionView({ question, run }: { question: Question } & Pick<Props, 'run'>) {
-  if (question.cost) return <PaidUse question={question} run={run} />
-  return <Ask question={question} run={run} />
-}
-
 /** An agent wants to use a tool that costs the user money. */
-function PaidUse({ question, run }: { question: Question } & Pick<Props, 'run'>) {
+function PaidUse({ question, run }: { question: Question; run: Run }) {
   const [busy, setBusy] = useState(false)
   const answer = (text: string) => {
     setBusy(true)
     void run(() => api.answerQuestion(question.id, text)).finally(() => setBusy(false))
   }
   return (
-    <article className="question paid" aria-label={`Paid use for the ${question.agentRole}`}>
-      <span className="hint">The {question.agentRole} wants to use a paid tool</span>
+    <article className="card pay" aria-label={`Paid use for the ${question.agentRole}`}>
+      <span className="kind">Uses paid credits</span>
       <p className="question-text">{question.text}</p>
-      <p className="warn-box">{question.cost}</p>
+      <p className="note">{question.cost}</p>
       {busy && <p role="status">Working on it…</p>}
       <div className="row">
-        <button className="primary" disabled={busy} onClick={() => answer('Approve')}>Approve</button>
+        <button className="pay-button" disabled={busy} onClick={() => answer('Approve')}>Approve</button>
         <button disabled={busy} onClick={() => answer('Decline')}>Decline</button>
       </div>
     </article>
   )
 }
 
-function Ask({ question, run }: { question: Question } & Pick<Props, 'run'>) {
+function Ask({ question, run }: { question: Question; run: Run }) {
   const [own, setOwn] = useState('')
   const [busy, setBusy] = useState(false)
   const answer = (text: string) => {
@@ -56,12 +52,14 @@ function Ask({ question, run }: { question: Question } & Pick<Props, 'run'>) {
   const id = `answer-${question.id}`
 
   return (
-    <article className="question" aria-label={`Question from the ${question.agentRole}`}>
-      <span className="hint">The {question.agentRole} asks</span>
+    <article className="card ask" aria-label={`Question from the ${question.agentRole}`}>
+      <span className="kind">Question for you</span>
       <p className="question-text">{question.text}</p>
       {question.options.length > 0 && (
         <div className="row">
-          {question.options.map((o) => <button key={o} className="answer" disabled={busy} onClick={() => answer(o)}>{o}</button>)}
+          {question.options.map((o, i) => (
+            <button key={o} className={i === 0 ? 'answer primary' : 'answer'} disabled={busy} onClick={() => answer(o)}>{o}</button>
+          ))}
         </div>
       )}
       <form className="own-answer" onSubmit={submit}>
@@ -69,7 +67,7 @@ function Ask({ question, run }: { question: Question } & Pick<Props, 'run'>) {
         <input id={id} value={own} maxLength={4000} onChange={(e) => setOwn(e.target.value)} />
         <button disabled={busy || !own.trim()}>Send</button>
       </form>
-      <button className="quiet" disabled={busy} onClick={() => answer(DECIDE)}>Let the {question.agentRole} decide</button>
+      <button className="quiet link" disabled={busy} onClick={() => answer(DECIDE)}>Let the {question.agentRole} decide</button>
     </article>
   )
 }

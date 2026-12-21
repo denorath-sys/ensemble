@@ -82,6 +82,8 @@ export interface Task {
   /** The role of the agent that has the task. */
   agentRole: string
   title: string
+  /** What the user or the handing agent asked for, in full. */
+  description: string
   status: TaskStatus
   /** The agent's closing message, or why the task stopped. */
   result: string | null
@@ -172,6 +174,51 @@ export interface StartTaskInput {
 }
 
 export type StartTaskResult = { status: 'started' } | { status: 'needs_save' }
+
+export interface ChatSummary {
+  id: string
+  title: string
+  /** Null for a chat of its own, outside any project. */
+  projectId: string | null
+  updatedAt: number
+  /** An agent is answering. */
+  working: boolean
+}
+
+export type ChatMessageStatus = 'done' | 'working' | 'failed' | 'stopped'
+
+export interface ChatMessage {
+  id: number
+  /** Null means the user. */
+  adapter: string | null
+  /** For an answer: the user's message it answers. */
+  replyTo: number | null
+  text: string
+  /** What the agent is doing while it answers, such as “Reading README.md”. */
+  step: string | null
+  status: ChatMessageStatus
+  createdAt: number
+}
+
+export interface Chat extends ChatSummary {
+  /** Who the next message goes to: one agent, or several to compare their answers. */
+  with: string[]
+  /** Oldest first. */
+  messages: ChatMessage[]
+}
+
+export interface NewChatInput {
+  /** Talk about this project, reading its folder. Without it the chat gets an empty folder of its own. */
+  projectId?: string
+  with: string[]
+}
+
+export interface SendChatInput {
+  chatId: string
+  text: string
+  /** Who answers. Saved as the chat's choice for the next message too. */
+  with: string[]
+}
 
 /** An error whose message is written for the user. */
 export class UserError extends Error {

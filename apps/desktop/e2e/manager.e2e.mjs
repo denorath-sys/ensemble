@@ -12,24 +12,23 @@ await appTest('manager', async ({ launch, shot, chooseFolder, work, dataDir }) =
   const hand = (to, title, after = []) => tool('hand_off_task', { to, title, instructions: `NOTHING ${title}`, after })
   const tasks = page.locator('.tasks li')
 
-  await button('New project').first().click()
   await page.getByLabel('Name').fill('Harbour')
-  await page.getByLabel(/What|Goal/).first().fill('A dice game')
+  await page.getByLabel('What do you want to make?').fill('A dice game')
   await chooseFolder(work)
   await button('Change…').click()
   await button('Create project').click()
 
   // One click makes the team, and the goal is the first request.
   await button('Use this team').click()
-  await page.getByRole('article', { name: 'Designer, Claude Code' }).waitFor()
-  const box = page.getByLabel('What should the team do?')
+  await page.getByRole('group', { name: 'Designer, Claude Code' }).waitFor()
+  const box = page.getByRole('textbox', { name: 'What should the team do?' })
   assert.equal(await box.inputValue(), 'A dice game')
   await page.setViewportSize({ width: 1180, height: 1500 })
   await shot('manager-1-team')
 
   await box.fill(['A dice game', tool('ask_user', { question: 'Should two people play against each other, or one alone?', options: ['Two people', 'One alone'] }),
     hand('Coder', 'Build the game'), hand('Designer', 'Choose the colours'), hand('Designer', 'Check the look', ['Build the game'])].join('\n'))
-  await button('Start').click()
+  await button('Send').click()
   const question = page.getByRole('article', { name: 'Question from the Manager' })
   await question.waitFor()
   await tasks.getByText('Waiting for your answer').waitFor()

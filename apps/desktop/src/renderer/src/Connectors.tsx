@@ -16,8 +16,7 @@ export function Connectors({ onError }: { onError: (message: string) => void }) 
 
   return (
     <section className="connectors">
-      <h2>Paid tools</h2>
-      <p className="hint">
+      <p className="warn-box">
         Agents can use these to make sounds, voices or pictures for your project. Unlike your AI plans, they bill per use,
         with your own account at each service.
       </p>
@@ -58,7 +57,7 @@ function ConnectorCard({ connector: c, onChanged, onError }: { connector: Connec
           </p>
           {c.starting && <p role="status">Starting {c.name}…</p>}
           {c.tools.length > 0 && <p className="hint">Agents can use {c.tools.length} of its tools; {paid} of them cost credits.</p>}
-          <label className="check">
+          <label className="checkbox">
             <input type="checkbox" checked={c.ask} onChange={(e) => void run('Saving…', () => api.setConnectorAsk(c.id, e.target.checked))} />
             Ask me before each use that costs credits
           </label>

@@ -9,6 +9,8 @@ import type { AgentAdapter, AgentEvent, AgentRun, RunResult, SetupStatus, SignIn
 
 /** Only what building a project needs. Leaves out scheduling, plugins and reaching the user's other sessions. */
 const TOOLS = ['Read', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'WebSearch']
+/** For a conversation: reading and searching only. Names checked against the init message of 2.1.353. */
+const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch']
 
 /** Package registries an install command needs. Everything else on the network is blocked for shell commands. */
 const ALLOWED_HOSTS = [
@@ -80,7 +82,7 @@ export function buildArgs(o: StartOptions): string[] {
     // A project's own settings could start hooks or servers without asking, so none are loaded.
     '--setting-sources', '',
     '--strict-mcp-config',
-    '--tools', TOOLS.join(','),
+    '--tools', (o.readOnly ? READ_TOOLS : TOOLS).join(','),
     '--settings', JSON.stringify(settings),
     '--append-system-prompt', o.instructions,
     ...(o.team ? [

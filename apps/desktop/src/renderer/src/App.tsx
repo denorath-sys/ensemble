@@ -1,115 +1,148 @@
-import type { ProjectDetail, ProjectSummary } from '@ensemble/core/types'
+import type { ChatSummary, ProjectDetail } from '@ensemble/core/types'
 import { useCallback, useEffect, useState } from 'react'
-import { api, messageOf } from './api'
-import { Board } from './Board'
-import { Catalog } from './Catalog'
-import { Connectors } from './Connectors'
+import type { AgentSetup, ProjectItem } from '../../api'
+import { AgentsPage, type AgentsTab } from './AgentsPage'
+import { api, messageOf, onChange } from './api'
+import { ChatView } from './ChatView'
 import { Dialog } from './Dialog'
-import { NewProject } from './NewProject'
+import { Home } from './Home'
+import { ProjectView } from './ProjectView'
+import { SettingsPage, useTheme } from './SettingsPage'
 
-type View = { name: 'home' } | { name: 'new' } | { name: 'catalog' } | { name: 'connectors' } | { name: 'project'; project: ProjectDetail }
+type View =
+  | { name: 'home'; goal?: string }
+  | { name: 'project'; project: ProjectDetail }
+  | { name: 'chat'; chatId: string | null }
+  | { name: 'agents'; tab: AgentsTab }
+  | { name: 'settings' }
 
 export function App() {
-  const [projects, setProjects] = useState<ProjectSummary[] | null>(null)
+  const [projects, setProjects] = useState<ProjectItem[] | null>(null)
+  const [chats, setChats] = useState<ChatSummary[]>([])
+  const [setups, setSetups] = useState<AgentSetup[] | null>(null)
   const [view, setView] = useState<View>({ name: 'home' })
   const [error, setError] = useState<string | null>(null)
   const [needsInit, setNeedsInit] = useState<{ path: string; name: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  useTheme()
 
-  const refresh = useCallback(async () => {
+  const loadLists = useCallback(async () => {
     try {
-      setProjects(await api.listProjects())
+      const [p, c] = await Promise.all([api.listProjects(), api.listChats()])
+      setProjects(p)
+      setChats(c)
     } catch (e) {
       setProjects((old) => old ?? [])
       setError(messageOf(e))
     }
   }, [])
+  const loadSetups = useCallback(async (recheck: boolean) => {
+    try { setSetups(await api.getSetups(recheck)) } catch (e) { setError(messageOf(e)) }
+  }, [])
 
   // Also on focus, so a folder moved in Finder shows as missing.
   useEffect(() => {
-    void refresh()
-    window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
-  }, [refresh])
+    void loadLists()
+    void loadSetups(true)
+    window.addEventListener('focus', loadLists)
+    const off = onChange((what) => {
+      if (what === 'setup') void loadSetups(false)
+      else if (what !== 'connectors' && what !== 'catalog') void loadLists()
+    })
+    return () => { window.removeEventListener('focus', loadLists); off() }
+  }, [loadLists, loadSetups])
 
+  const go = (next: View) => { setError(null); setView(next) }
   const show = (project: ProjectDetail) => {
     setView({ name: 'project', project })
-    void refresh()
+    void loadLists()
   }
-
   const attempt = async (work: () => Promise<void>) => {
     setError(null)
     setBusy(true)
     try { await work() } catch (e) { setError(messageOf(e)) } finally { setBusy(false) }
   }
-
   const openFolder = (path: string, allowInit: boolean) => attempt(async () => {
     const result = await api.openFolder({ path, allowInit })
     if (result.status === 'needs_init') return setNeedsInit(result)
     setNeedsInit(null)
     show(result.project)
   })
-
   const pickFolder = () => attempt(async () => {
     const path = await api.chooseFolder('Choose a project folder')
     if (path) await openFolder(path, false)
   })
 
-  const startNew = () => { setError(null); setView({ name: 'new' }) }
-  const currentId = view.name === 'project' ? view.project.id : null
+  const current = view.name === 'project' ? view.project.id : view.name === 'chat' ? view.chatId : null
+  const ownChats = chats.filter((c) => !c.projectId)
 
   return (
     <div className="app">
-      <nav className="sidebar" aria-label="Projects">
-        <h1 className="wordmark">Ensemble</h1>
-        <div className="sidebar-actions">
-          <button className="primary" onClick={startNew}>New project</button>
-          <button onClick={pickFolder} disabled={busy}>Open folder…</button>
+      <nav className="sidebar" aria-label="Projects and chats">
+        <div className="brand"><span className="logo" aria-hidden="true" />Ensemble</div>
+        <button className="new" aria-current={view.name === 'home' ? 'page' : undefined} onClick={() => go({ name: 'home' })}>
+          <span className="plus" aria-hidden="true">+</span>New project
+        </button>
+        <button className="new" aria-current={view.name === 'chat' && !view.chatId ? 'page' : undefined} onClick={() => go({ name: 'chat', chatId: null })}>
+          <span className="plus" aria-hidden="true">+</span>New chat
+        </button>
+
+        <div className="side-label">
+          <span>Projects</span>
+          <button className="quiet" onClick={pickFolder} disabled={busy}>Open folder…</button>
         </div>
-        {projects && projects.length > 0 && (
-          <ul className="project-list">
-            {projects.map((p) => (
-              <li key={p.id}>
-                <button
-                  className="project-item"
-                  aria-current={p.id === currentId ? 'page' : undefined}
-                  onClick={() => attempt(async () => show(await api.openProject(p.id)))}
-                >
-                  <span className="project-name">{p.name}</span>
-                  <span className={p.missing ? 'project-note missing' : 'project-note'}>
-                    {p.missing ? 'Folder not found' : p.goal || 'No goal yet'}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="sidebar-actions sidebar-foot">
-          <button className="quiet" aria-current={view.name === 'catalog' ? 'page' : undefined} onClick={() => { setError(null); setView({ name: 'catalog' }) }}>Agent catalogue</button>
-          <button className="quiet" aria-current={view.name === 'connectors' ? 'page' : undefined} onClick={() => { setError(null); setView({ name: 'connectors' }) }}>Paid tools</button>
+        {projects?.length === 0 && <p className="hint" style={{ padding: '0 10px' }}>None yet.</p>}
+        {projects?.map((p) => (
+          <button key={p.id} className="item" aria-current={p.id === current ? 'page' : undefined}
+            onClick={() => attempt(async () => show(await api.openProject(p.id)))}>
+            <span className="item-name">{p.name}</span>
+            {p.missing ? <span className="item-note">Folder not found</span>
+              : p.state && <span className={`dot ${p.state}`} title={p.state === 'asks' ? 'Waiting for you' : 'Working'}
+                aria-label={p.state === 'asks' ? 'waiting for you' : 'working'} />}
+          </button>
+        ))}
+
+        {ownChats.length > 0 && <div className="side-label"><span>Chats</span></div>}
+        {ownChats.map((c) => (
+          <button key={c.id} className="item" aria-current={c.id === current ? 'page' : undefined} onClick={() => go({ name: 'chat', chatId: c.id })}>
+            <span className="item-name">{c.title}</span>
+            {c.working && <span className="dot working" aria-label="answering" />}
+          </button>
+        ))}
+
+        <div className="side-foot">
+          <button className="item" aria-current={view.name === 'agents' ? 'page' : undefined} onClick={() => go({ name: 'agents', tab: 'connected' })}>Agents</button>
+          <button className="item" aria-current={view.name === 'settings' ? 'page' : undefined} onClick={() => go({ name: 'settings' })}>Settings</button>
         </div>
       </nav>
 
-      <main>
+      <main className="main">
         {error && (
-          <div className="error" role="alert">
+          <div className="error banner" role="alert">
             <span>{error}</span>
             <button className="quiet" onClick={() => setError(null)}>Dismiss</button>
           </div>
         )}
-        {view.name === 'home' && projects && <Home empty={projects.length === 0} onNew={startNew} />}
-        {view.name === 'catalog' && <Catalog onError={setError} />}
-        {view.name === 'connectors' && <Connectors onError={setError} />}
-        {view.name === 'new' && <NewProject onCreated={show} onCancel={() => setView({ name: 'home' })} />}
-        {view.name === 'project' && (
-          <Board
-            key={view.project.id}
-            project={view.project}
-            onChange={show}
-            onError={setError}
-            onForgotten={() => { setView({ name: 'home' }); void refresh() }}
-          />
+        {view.name === 'home' && (
+          <Home key={view.goal ?? ''} goal={view.goal ?? ''} setups={setups ?? []} onCreated={show} onOpenFolder={pickFolder}
+            onAgents={() => go({ name: 'agents', tab: 'connected' })} />
         )}
+        {view.name === 'project' && (
+          <ProjectView key={view.project.id} project={view.project} setups={setups ?? []} onChange={show} onError={setError}
+            onAgents={() => go({ name: 'agents', tab: 'connected' })}
+            onForgotten={() => { go({ name: 'home' }); void loadLists() }} />
+        )}
+        {view.name === 'chat' && (
+          <ChatView key={view.chatId ?? 'new'} chatId={view.chatId} setups={setups ?? []} onError={setError}
+            onCreated={(id) => { setView({ name: 'chat', chatId: id }); void loadLists() }}
+            onMakeProject={(goal) => go({ name: 'home', goal })}
+            onRemoved={() => { go({ name: 'chat', chatId: null }); void loadLists() }}
+            onAgents={() => go({ name: 'agents', tab: 'connected' })} />
+        )}
+        {view.name === 'agents' && (
+          <AgentsPage tab={view.tab} onTab={(tab) => setView({ name: 'agents', tab })} setups={setups} onError={setError} />
+        )}
+        {view.name === 'settings' && <SettingsPage />}
       </main>
 
       {needsInit && (
@@ -125,15 +158,5 @@ export function App() {
         </Dialog>
       )}
     </div>
-  )
-}
-
-function Home({ empty, onNew }: { empty: boolean; onNew: () => void }) {
-  return (
-    <section className="home">
-      <h2>{empty ? 'Start your first project' : 'Pick a project, or start a new one'}</h2>
-      <p>Describe a game or an app. Ensemble keeps the folder, its goal and its checkpoints together, ready for a team of agents.</p>
-      {empty && <button className="primary large" onClick={onNew}>New project</button>}
-    </section>
   )
 }

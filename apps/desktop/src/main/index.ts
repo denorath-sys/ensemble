@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { capture, catalogAdapters, createAdapters, findProgram } from '@ensemble/adapters'
-import { Connectors, ELEVENLABS, openDatabase, ProjectStore, TaskRunner, UserError, type ConnectorPreset } from '@ensemble/core'
+import { Chats, Connectors, ELEVENLABS, openDatabase, ProjectStore, TaskRunner, UserError, type ConnectorPreset } from '@ensemble/core'
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron'
 import { API_METHODS, CHANGED, type EnsembleApi, type Reply } from '../api'
 import { Catalog } from './catalog'
@@ -25,11 +25,16 @@ function changed(what: string): void {
   }, 80)
 }
 
-interface Parts { store: ProjectStore; runner: TaskRunner; setups: Setups; catalog: Catalog; connectors: Connectors }
+interface Parts { store: ProjectStore; runner: TaskRunner; chats: Chats; setups: Setups; catalog: Catalog; connectors: Connectors }
 
-function createApi({ store, runner, setups, catalog, connectors }: Parts): EnsembleApi {
+function createApi({ store, runner, chats, setups, catalog, connectors }: Parts): EnsembleApi {
   return {
-    listProjects: async () => store.list(),
+    listProjects: async () => store.list().map((p) => {
+      const team = runner.team(p.id)
+      const asks = team.questions.length > 0 || team.tasks.some((t) => t.waitsFor === 'user' || t.waitsFor === 'answer')
+      const working = team.agents.some((a) => a.status === 'working')
+      return { ...p, state: asks ? 'asks' as const : working ? 'working' as const : null }
+    }),
     openProject: async (id) => store.open(id),
     createProject: (input) => store.create(input),
     openFolder: (input) => store.openFolder(input),
@@ -38,7 +43,10 @@ function createApi({ store, runner, setups, catalog, connectors }: Parts): Ensem
       runner.startWaiting() // The new level may no longer need the user's OK.
       return project
     },
-    forgetProject: (id) => runner.forget(id),
+    forgetProject: async (id) => {
+      for (const chat of chats.list().filter((c) => c.projectId === id)) await chats.remove(chat.id)
+      await runner.forget(id)
+    },
     revealProject: async (id) => {
       const problem = await shell.openPath(store.get(id).path)
       if (problem) throw new UserError('The folder could not be opened.')
@@ -104,7 +112,15 @@ function createApi({ store, runner, setups, catalog, connectors }: Parts): Ensem
     openLink: async (url) => {
       if (!/^https:\/\/[^\s]+$/.test(url)) throw new UserError('This link cannot be opened.')
       await shell.openExternal(url)
-    }
+    },
+    listChats: async () => chats.list(),
+    getChat: async (id) => chats.get(id),
+    getProjectChat: async (id) => chats.ofProject(id),
+    newChat: (input) => chats.create(input),
+    sendChat: async (input) => chats.send(input),
+    chooseChatAgents: async (id, adapters) => chats.choose(id, adapters),
+    stopChat: async (id) => chats.stop(id),
+    removeChat: (id) => chats.remove(id)
   }
 }
 
@@ -132,7 +148,7 @@ function keepAwake(on: boolean): void {
 }
 
 /** Asks before quitting during a task, then saves the work before the app ends. */
-function quitSafely(runner: TaskRunner, setups: Setups, connectors: Connectors, close: () => void): void {
+function quitSafely(runner: TaskRunner, chats: Chats, setups: Setups, connectors: Connectors, close: () => void): void {
   let state: 'open' | 'closing' | 'closed' = 'open'
   app.on('before-quit', (event) => {
     if (state === 'closed') return
@@ -152,7 +168,7 @@ function quitSafely(runner: TaskRunner, setups: Setups, connectors: Connectors, 
         if (response === 1) { state = 'open'; return }
       }
       setups.cancelAll()
-      await runner.shutdown()
+      await Promise.all([runner.shutdown(), chats.shutdown()])
       await connectors.close()
       state = 'closed'
       // Not right away: a quit requested while this event is still running is lost.
@@ -228,10 +244,15 @@ if (!app.requestSingleInstanceLock()) {
       })
       const runner = new TaskRunner({
         db, projects: store, adapters, connectors, worktreeRoot: join(dataDir, 'worktrees'),
-        onChange: (projectId) => { changed(projectId); keepAwake(runner.busy) }
+        onChange: (projectId) => { changed(projectId); keepAwake(runner.busy || chats.busy) }
       })
-      registerApi(createApi({ store, runner, setups, catalog, connectors }))
-      quitSafely(runner, setups, connectors, () => db.close())
+      const chats = new Chats({
+        db, projects: store, adapters, chatRoot: join(dataDir, 'chats'),
+        isReady: (adapter) => setups.requireReady(adapter.id).then(() => true, () => false),
+        onChange: (id) => { changed(id); keepAwake(runner.busy || chats.busy) }
+      })
+      registerApi(createApi({ store, runner, chats, setups, catalog, connectors }))
+      quitSafely(runner, chats, setups, connectors, () => db.close())
     } catch (error) {
       console.error('Database could not be opened', error)
       dialog.showErrorBox('Ensemble could not open its data', `${error instanceof Error ? error.message : error}\n\n${dataDir}`)

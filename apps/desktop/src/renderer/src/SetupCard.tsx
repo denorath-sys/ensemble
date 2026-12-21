@@ -10,8 +10,8 @@ export function SetupCard({ setup, onError }: { setup: AgentSetup; onError: (mes
 
   return (
     <article className="setup" aria-label={`${name} setup`}>
-      <div className="between">
-        <strong>{name}</strong>
+      <div className="setup-head">
+        <span className="name"><span className="mark" aria-hidden="true">{name.charAt(0)}</span>{name}</span>
         {setup.signedIn && !busy && <span className="ready">✓ Connected</span>}
       </div>
 
