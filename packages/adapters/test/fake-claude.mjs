@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
-import { useTeam } from './fake-team.mjs'
+import { demoFor, useTeam } from './fake-team.mjs'
 
 const args = process.argv.slice(2)
 const marker = join(process.env.FAKE_CLAUDE_HOME ?? process.cwd(), 'signed-in')
@@ -49,6 +49,16 @@ if (args[0] === '--version') {
     const prompt = JSON.parse(line).message.content
     out({ type: 'system', subtype: 'init', session_id, model: 'fake-model', claude_code_version: '9.9.9', cwd: process.cwd(), tools: [] })
     console.log('not json')
+    const demo = demoFor(prompt, 'claude')
+    if (demo) {
+      await useTeam((demo.team ?? []).map((t) => `TEAM ${t}`).join('\n'), team ?? undefined)
+      for (const [name, body] of Object.entries(demo.files ?? {})) write(name, body)
+      if (!demo.talk) out({ type: 'rate_limit_event', session_id, rate_limit_info: { status: 'allowed', resetsAt: 1800000000, unifiedWindows: { five_hour: { utilization: 0.31, resetsAt: 1800000000 }, seven_day: { utilization: 0.22 } } } })
+      await wait(Number(process.env[demo.talk ? 'FAKE_TALK_MS' : 'FAKE_WORK_MS'] ?? 50))
+      say([{ type: 'text', text: demo.say }])
+      result({ result: demo.say })
+      continue
+    }
     if (prompt.includes('CRASH')) { process.stderr.write('boom\n'); process.exit(7) }
     if (prompt.includes('FAIL')) { result({ is_error: true, result: 'You have hit your session limit' }); continue }
     if (prompt.includes('SLOW')) {

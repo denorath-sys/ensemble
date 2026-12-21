@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
-import { useTeam } from './fake-team.mjs'
+import { demoFor, useTeam } from './fake-team.mjs'
 
 const send = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`)
 
@@ -46,6 +46,17 @@ export async function serveAcp({ file, signedIn = true, models = [], authMethods
     if (method === 'session/set_config_option') { model = params.value; send({ id, result: {} }) }
     if (method === 'session/prompt') {
       const prompt = params.prompt[0].text
+      const demo = demoFor(prompt, 'acp')
+      if (demo) {
+        await useTeam((demo.team ?? []).map((t) => `TEAM ${t}`).join('\n'), team)
+        for (const [name, body] of Object.entries(demo.files ?? {})) {
+          const here = join(process.cwd(), name)
+          await call(`f-${name}`, 'edit', 'write', here, () => writeFileSync(here, body))
+        }
+        await wait(Number(process.env[demo.talk ? 'FAKE_TALK_MS' : 'FAKE_WORK_MS'] ?? 20))
+        say(demo.say)
+        return send({ id, result: { stopReason: 'end_turn', usage: { inputTokens: 4, outputTokens: 2 } } })
+      }
       if (prompt.includes('TALK')) {
         const here = join(process.cwd(), 'talk.txt')
         await call('c9', 'edit', 'write', here, () => writeFileSync(here, 'should not be here'))

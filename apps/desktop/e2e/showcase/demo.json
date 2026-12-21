@@ -1,0 +1,22 @@
+[
+  { "when": "Your team is done with the tasks", "agent": "claude",
+    "say": "The tide table is ready. Open index.html: it shows today's two high and two low waters, with the next one at the top. The Coder built the page and the Designer chose the colours; I checked both on a narrow phone screen. Not done yet: the times are sample data, so the next step is a live tide feed." },
+  { "when": "A one-page tide table", "agent": "claude",
+    "team": [
+      "hand_off_task {\"to\":\"Coder\",\"title\":\"Build the page\",\"instructions\":\"Build the tide-table page: today's high and low waters from tides.json, the next one at the top.\",\"after\":[]}",
+      "hand_off_task {\"to\":\"Designer\",\"title\":\"Choose the colours and type\",\"instructions\":\"Choose calm colours and large, readable type for the tide table. It is read outside, on a phone.\",\"after\":[]}"
+    ],
+    "say": "I split this into two tasks: the Coder builds the page, the Designer chooses the look. I will check both when they are done." },
+  { "when": "Build the tide-table page", "agent": "codex",
+    "files": { "index.html": "<!doctype html>\n<title>Tide table</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n<ol id=\"tides\"></ol>\n<script src=\"tides.js\"></script>\n" },
+    "say": "Built index.html: today's tides in a list, the next one highlighted. It reads tides.json and works without a connection." },
+  { "when": "Choose calm colours", "agent": "acp",
+    "files": { "style.css": "body { background: #f4efe4; color: #12324a; font: 20px/1.5 system-ui; }\n" },
+    "say": "Added style.css: deep sea blue on sand, large numbers for the times, and enough contrast to read in bright sun." },
+  { "when": "café by the harbour", "agent": "claude", "talk": true,
+    "say": "The Bollard. Short, easy to say, and every harbour has them, so it feels local without trying too hard." },
+  { "when": "café by the harbour", "agent": "codex", "talk": true,
+    "say": "Slack Water: the calm moment between two tides. It promises a quiet place to sit, and sailors will get the joke." },
+  { "when": "café by the harbour", "agent": "acp", "talk": true,
+    "say": "The Mooring. It says \"stay a while\", and it fits nicely on a sign above the door." }
+]

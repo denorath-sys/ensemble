@@ -29,10 +29,10 @@ export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 
 
   const t = {
     work, dataDir,
-    async launch(env = {}) {
+    async launch(env = {}, extraArgs = []) {
       const app = await _electron.launch({
         executablePath: createRequire(import.meta.url)('electron'),
-        args: [appDir, `--user-data-dir=${dataDir}`],
+        args: [appDir, `--user-data-dir=${dataDir}`, ...extraArgs],
         env: { ...process.env, ENSEMBLE_FAKE_AGENTS: fakes, FAKE_CLAUDE_HOME: temp, ...env },
         timeout: process.env.CI ? 90_000 : 20_000
       })

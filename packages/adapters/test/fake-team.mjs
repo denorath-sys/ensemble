@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 // Lets the stand-in agents use the team tools. A prompt line `TEAM <tool> <json>` is one call.
 export async function useTeam(prompt, { url, token } = {}) {
   const answers = []
@@ -12,4 +13,12 @@ export async function useTeam(prompt, { url, token } = {}) {
     answers.push(error?.message ?? result.content[0].text)
   }
   return answers.join('\n')
+}
+
+// For the README's pictures: $FAKE_DEMO names a JSON list of { when, agent?, talk?, team?, files?, say }.
+// The first entry whose `when` is in the prompt (and whose agent matches, if it names one) decides the answer.
+export function demoFor(prompt, agent) {
+  if (!process.env.FAKE_DEMO) return undefined
+  const entries = JSON.parse(readFileSync(process.env.FAKE_DEMO, 'utf8'))
+  return entries.find((e) => prompt.includes(e.when) && (!e.agent || e.agent === agent))
 }
