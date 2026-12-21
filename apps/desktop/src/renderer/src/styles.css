@@ -79,10 +79,7 @@ textarea { resize: vertical; }
 
 .sidebar { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; gap: 2px; overflow-y: auto; min-width: 0; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 6px 8px 14px; font-weight: 650; font-size: 15px; letter-spacing: -0.01em; }
-.logo { width: 24px; height: 24px; border-radius: 7px; background: var(--accent); position: relative; flex: none; }
-.logo::before, .logo::after { content: ''; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--panel); top: 8px; }
-.logo::before { left: 4px; opacity: 0.9; }
-.logo::after { right: 4px; opacity: 0.6; }
+.logo { width: 24px; height: 24px; flex: none; display: block; }
 .new { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0; border-radius: 9px; background: none; font-weight: 550; text-align: left; }
 .new:hover:not(:disabled) { background: var(--me); }
 .plus { width: 20px; height: 20px; border-radius: 6px; border: 1px solid var(--line); display: grid; place-items: center; font-size: 14px; line-height: 1; background: var(--panel); }

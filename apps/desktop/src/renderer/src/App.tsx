@@ -79,7 +79,7 @@ export function App() {
   return (
     <div className="app">
       <nav className="sidebar" aria-label="Projects and chats">
-        <div className="brand"><span className="logo" aria-hidden="true" />Ensemble</div>
+        <div className="brand"><Logo />Ensemble</div>
         <button className="new" aria-current={view.name === 'home' ? 'page' : undefined} onClick={() => go({ name: 'home' })}>
           <span className="plus" aria-hidden="true">+</span>New project
         </button>
@@ -158,5 +158,22 @@ export function App() {
         </Dialog>
       )}
     </div>
+  )
+}
+
+/** Two lights that meet and shine brighter together: the app's icon, small. */
+function Logo(): React.JSX.Element {
+  return (
+    <svg className="logo" viewBox="0 0 24 24" aria-hidden="true">
+      <defs>
+        <clipPath id="logo-left"><circle cx="9.6" cy="12" r="5" /></clipPath>
+        <radialGradient id="logo-core"><stop offset="0" stopColor="#fff" /><stop offset="1" stopColor="#c9fbe8" stopOpacity="0" /></radialGradient>
+      </defs>
+      <rect width="24" height="24" rx="7" fill="var(--accent)" />
+      <circle cx="9.6" cy="12" r="5" fill="#fff" fillOpacity="0.55" />
+      <circle cx="14.4" cy="12" r="5" fill="#fff" fillOpacity="0.35" />
+      <circle cx="14.4" cy="12" r="5" fill="#fff" clipPath="url(#logo-left)" />
+      <circle cx="12" cy="12" r="2.4" fill="url(#logo-core)" />
+    </svg>
   )
 }
