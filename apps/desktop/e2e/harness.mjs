@@ -42,7 +42,7 @@ export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 
       page.setDefaultTimeout(process.env.CI ? 20_000 : 8_000)
       page.on('pageerror', (e) => problems.push(e.message))
       page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(m.text()) })
-      current = { app, page }
+      current = { app, page, pid: app.process().pid }
       return current
     },
     shot: async (file) => { await current?.page.screenshot({ path: join(shots, `${file}.png`) }) },
@@ -54,10 +54,10 @@ export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 
   // A stuck app must never outlive the test.
   // On Windows the app's own child processes must be ended too, or they keep the test waiting.
   const kill = () => {
-    const pid = current?.app.process().pid
-    if (pid === undefined) return
+    const pid = current?.pid
+    if (!pid) return
     if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' })
-    else try { current.app.process().kill('SIGKILL') } catch { /* already gone */ }
+    else try { process.kill(pid, 'SIGKILL') } catch { /* already gone */ }
   }
   const deadline = setTimeout(() => {
     console.error(`${name}: FAILED, took too long`)
