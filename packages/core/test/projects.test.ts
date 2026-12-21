@@ -16,7 +16,7 @@ const input = (over: Partial<CreateProjectInput> = {}): CreateProjectInput => ({
 })
 
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-test-')))
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-test-')))
   db = openDatabase(join(dir, 'test.db'))
   store = new ProjectStore(db)
 })

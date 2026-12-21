@@ -31,7 +31,7 @@ const tool = (name: string, input: object) => `TEAM ${name} ${JSON.stringify(inp
 const hand = (to: string, title: string, instructions = title) => tool('hand_off_task', { to, title, instructions })
 
 beforeEach(async () => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-teamwork-')))
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-teamwork-')))
   db = openDatabase(join(dir, 'test.db'))
   projects = new ProjectStore(db)
   runner = newRunner()

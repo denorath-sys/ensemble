@@ -40,7 +40,7 @@ export const ask = (question: string, options: string[] = []) => tool('ask_user'
 export const level = (approvalLevel: 'auto' | 'big_decisions' | 'every_step') => projects.update(project.id, { approvalLevel })
 
 beforeEach(async () => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-team-')))
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-team-')))
   db = openDatabase(join(dir, 'test.db'))
   projects = new ProjectStore(db)
   runner = newRunner()

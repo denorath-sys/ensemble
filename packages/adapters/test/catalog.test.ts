@@ -19,7 +19,7 @@ let archive: Buffer
 
 beforeAll(async () => {
   // A release archive, as an agent's maker would publish it.
-  const pack = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-pack-')))
+  const pack = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-pack-')))
   const tar = join(pack, 'agent.tar.gz')
   const made = await capture('tar', ['-czf', tar, '-C', here, 'fake-catalog.mjs', 'fake-acp.mjs', 'fake-team.mjs'], 20_000)
   expect(made.code).toBe(0)
@@ -34,7 +34,7 @@ beforeAll(async () => {
 })
 afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())))
 
-beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-catalog-'))) })
+beforeEach(() => { dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-catalog-'))) })
 afterEach(() => {
   delete process.env.FAKE_TERMINAL
   delete process.env.FAKE_KEY_ONLY

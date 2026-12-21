@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
-  test: { include: ['packages/*/test/**/*.test.ts'] }
+  // Starting git and other programs is much slower on Windows.
+  test: { include: ['packages/*/test/**/*.test.ts'], testTimeout: process.platform === 'win32' ? 30_000 : 5_000 }
 })

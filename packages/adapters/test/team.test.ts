@@ -13,7 +13,7 @@ const adapters = createAdapters(fileURLToPath(new URL('.', import.meta.url)))
 let workdir: string
 let server: TeamServer<string>
 beforeEach(() => {
-  workdir = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-team-')))
+  workdir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-team-')))
   writeFileSync(join(workdir, 'agy-signed-in'), '') // Read by the stand-in.
   server = new TeamServer<string>({
     postMessage: async (who, { to }) => `${who} wrote to ${to}`,

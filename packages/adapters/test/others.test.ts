@@ -15,7 +15,7 @@ let work: string
 const options = (prompt: string) => ({ workdir: work, prompt, instructions: 'You are the Coder.', protectedPaths: [join(work, '.git')] })
 
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-others-')))
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-others-')))
   work = join(dir, 'work')
   mkdirSync(work)
   process.env.FAKE_CLAUDE_HOME = dir

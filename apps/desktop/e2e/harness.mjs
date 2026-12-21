@@ -11,7 +11,7 @@ const appDir = fileURLToPath(new URL('..', import.meta.url))
 const shots = fileURLToPath(new URL('../../../e2e-output/', import.meta.url))
 const fakes = fileURLToPath(new URL('../../../packages/adapters/test', import.meta.url))
 
-export async function appTest(name, steps, limitMs = 50_000) {
+export async function appTest(name, steps, limitMs = process.env.CI ? 150_000 : 50_000) {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-e2e-')))
   const dataDir = join(temp, 'data')
   const work = join(temp, 'work')
@@ -25,14 +25,15 @@ export async function appTest(name, steps, limitMs = 50_000) {
     async launch(env = {}) {
       const app = await _electron.launch({
         executablePath: createRequire(import.meta.url)('electron'),
-        args: [appDir, `--user-data-dir=${dataDir}`],
+        // On Linux the keyring must be named; a test machine has no desktop that would choose it.
+        args: [appDir, `--user-data-dir=${dataDir}`, ...(process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : [])],
         env: { ...process.env, ENSEMBLE_FAKE_AGENTS: fakes, FAKE_CLAUDE_HOME: temp, ...env },
         timeout: 20_000
       })
       const page = await app.firstWindow()
       // The same size everywhere, also on small screens such as the test machines' (1024 wide).
       await page.setViewportSize({ width: 1180, height: 760 })
-      page.setDefaultTimeout(8_000)
+      page.setDefaultTimeout(process.env.CI ? 20_000 : 8_000)
       page.on('pageerror', (e) => problems.push(e.message))
       page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(m.text()) })
       current = { app, page }

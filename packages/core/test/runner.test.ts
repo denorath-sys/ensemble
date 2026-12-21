@@ -26,7 +26,7 @@ const untilTool = () => vi.waitFor(() =>
   expect(runner.team(project.id).agents[0]!.activity.some((a) => a.event.type === 'tool')).toBe(true), { timeout: 8000, interval: 20 })
 
 beforeEach(async () => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-runner-')))
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-runner-')))
   db = openDatabase(join(dir, 'test.db'))
   projects = new ProjectStore(db)
   runner = newRunner()

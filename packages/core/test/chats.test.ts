@@ -24,7 +24,7 @@ const answered = (id: string, count: number) => vi.waitFor(() => {
 const answers = (chat: Chat) => chat.messages.filter((m) => m.adapter).map((m) => [m.adapter, m.status, m.text])
 
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'ensemble-chats-')))
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-chats-')))
   process.env.FAKE_CLAUDE_HOME = dir
   for (const marker of ['signed-in', 'codex-signed-in']) writeFileSync(join(dir, marker), '')
   db = openDatabase(join(dir, 'test.db'))
