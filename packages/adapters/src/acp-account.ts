@@ -95,8 +95,11 @@ export async function signInThrough(launch: Launch, method: AuthMethod): Promise
       await rpc.call('initialize', HELLO)
       await rpc.call('authenticate', { methodId: method.id })
     } catch { /* The check afterwards tells. */ } finally {
-      gotUrl(null)
+      // The answer can come before the agent's last lines on stderr are read, and a sign-in address may be in them.
+      const drained = new Promise<void>((resolve) => { child.stderr.once('close', () => resolve()); setTimeout(resolve, 1000).unref() })
       stop()
+      await drained
+      gotUrl(null)
     }
   })()
   return { url, done, cancel: stop }
