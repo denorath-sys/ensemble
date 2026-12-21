@@ -231,7 +231,10 @@ Checked against electron-builder 26.18.0, reading its own settings schema.
 ### Checked
 
 - On this Mac: both Mac disk images and zips were built; the Apple silicon app was copied out of its disk image and the Intel one out of its zip (run under Rosetta), and each was opened with throwaway data. They show the start screen, find the real agents already on this Mac (status only, no plan used) and offer the ElevenLabs sign-in. Signature and fuses were read back.
-- Windows and Linux packages were built on this Mac but not run. The GitHub runners are the first place they run.
+- Windows and Linux packages were built on this Mac but not run here.
+- GitHub Actions run every unit and app test on macOS, Linux and Windows, all passing since 2026-12-21. Getting there found real Windows bugs, now fixed: npm's `.cmd` launchers and `#!` scripts cannot be started directly (programs are now started with cross-spawn on Windows, which quotes each argument for cmd.exe); a folder given by its short name (`RUNNER~1`) looked like part of another repository (folders are now compared by their full native names); and Git for Windows' CRLF line ends made an unchanged team file look changed (the file's own line ends are kept).
+- On a Linux test machine without an unlocked keyring, the app test checks that no sign-in is offered; signing in and paid use are tested on macOS and Windows.
+- v0.1.0 was published as an unsigned pre-release on 2026-12-21. Its Apple silicon disk image, built by GitHub, was downloaded, checked against SHA256SUMS.txt and opened on this Mac.
 
 ### Known gaps
 
@@ -239,3 +242,4 @@ Checked against electron-builder 26.18.0, reading its own settings schema.
 - The first start of the Intel build under Rosetta took more than 30 seconds; later starts took 4.
 - An AppImage on Ubuntu 24.04 and later may need `--no-sandbox`, because of how that system limits Chromium's sandbox. Not tried.
 - Windows and Linux have not been tried by a person.
+- Mac signing waits for a Developer ID Application certificate and notarization credentials on this Mac (the user has an Apple developer account). Windows signing: SignPath Foundation, free for open source, is the likely way; not applied for yet.
