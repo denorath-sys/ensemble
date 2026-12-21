@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@ensemble/adapters": "0.1.0",
-    "@ensemble/mcp-server": "0.1.0"
+    "@ensemble/mcp-server": "0.1.0",
+    "@modelcontextprotocol/client": "^2.6.0"
   }
 }

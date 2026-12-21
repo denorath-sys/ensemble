@@ -1,6 +1,7 @@
+import type { CatalogEntry } from '@ensemble/adapters'
 import type { SetupStatus, UsageLimit } from '@ensemble/adapters/types'
 import type {
-  AddAgentInput, ApprovalLevel, CreateProjectInput, OpenFolderInput, OpenFolderResult, ProjectDetail, ProjectSummary,
+  AddAgentInput, ApprovalLevel, ConnectorView, Estimate, CreateProjectInput, OpenFolderInput, OpenFolderResult, ProjectDetail, ProjectSummary,
   StartTaskInput, StartTaskResult, Team
 } from '@ensemble/core/types'
 
@@ -12,6 +13,14 @@ export interface AgentSetup extends SetupStatus {
   /** Work going on in the background for this agent. */
   busy: 'installing' | 'signing_in' | null
   problem: string | null
+}
+
+/** The ACP registry as the window shows it. */
+export interface CatalogView {
+  entries: (CatalogEntry & { installed: boolean; installing: boolean })[]
+  fetchedAt: number | null
+  /** The registry could not be reached, so this is the last list seen. */
+  offline: boolean
 }
 
 /** Everything the window may ask the app to do. */
@@ -39,6 +48,16 @@ export interface EnsembleApi {
   signIn(id: string): Promise<void>
   reopenSignIn(id: string): Promise<void>
   cancelSignIn(id: string): Promise<void>
+  getCatalog(refresh?: boolean): Promise<CatalogView>
+  installFromCatalog(id: string): Promise<void>
+  getEstimates(): Promise<Record<string, Estimate>>
+  getConnectors(): Promise<ConnectorView[]>
+  setConnectorKey(id: string, key: string): Promise<void>
+  removeConnectorKey(id: string): Promise<void>
+  setConnectorAsk(id: string, ask: boolean): Promise<void>
+  installConnectorProgram(id: string): Promise<void>
+  /** Opens a web page in the browser. Only https. */
+  openLink(url: string): Promise<void>
 }
 
 export const API_METHODS = [
@@ -46,10 +65,12 @@ export const API_METHODS = [
   'forgetProject', 'revealProject', 'defaultParentDir', 'chooseFolder',
   'getTeam', 'addAgent', 'removeAgent', 'startTask', 'continueTask', 'stopTask', 'cancelTask',
   'answerQuestion', 'goBack',
-  'getSetups', 'installAgent', 'signIn', 'reopenSignIn', 'cancelSignIn'
+  'getSetups', 'installAgent', 'signIn', 'reopenSignIn', 'cancelSignIn',
+  'getCatalog', 'installFromCatalog', 'getEstimates',
+  'getConnectors', 'setConnectorKey', 'removeConnectorKey', 'setConnectorAsk', 'installConnectorProgram', 'openLink'
 ] as const satisfies readonly (keyof EnsembleApi)[]
 
-/** Sent to the window when something changed: a project id, or 'setup'. */
+/** Sent to the window when something changed: a project id, 'setup' or 'connectors'. */
 export const CHANGED = 'changed'
 
 /** Electron rewrites thrown errors, so results cross the bridge in an envelope. */

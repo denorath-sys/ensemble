@@ -7,7 +7,8 @@ import { useTeam } from './fake-team.mjs'
 
 const send = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`)
 
-export async function serveAcp({ file, signedIn = true, models = [] }) {
+export async function serveAcp({ file, signedIn = true, models = [], authMethods, onAuthenticate }) {
+  const isSignedIn = () => (typeof signedIn === 'function' ? signedIn() : signedIn)
   const answers = new Map()
   let asked = 100
   const ask = (toolCall) => new Promise((resolve) => {
@@ -32,8 +33,9 @@ export async function serveAcp({ file, signedIn = true, models = [] }) {
   createInterface({ input: process.stdin }).on('line', async (line) => {
     const { id, method, params, result } = JSON.parse(line)
     if (!method) return answers.get(id)?.(result)
-    if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentInfo: { name: 'Fake', version: '9.9.9' }, agentCapabilities: { mcpCapabilities: { http: true } } } })
-    if (method === 'session/new' && !signedIn) return send({ id, error: { code: -32000, message: 'Authentication required' } })
+    if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentInfo: { name: 'Fake', version: '9.9.9' }, agentCapabilities: { mcpCapabilities: { http: true } }, ...(authMethods ? { authMethods } : {}) } })
+    if (method === 'authenticate') { onAuthenticate?.(params.methodId); return send({ id, result: {} }) }
+    if (method === 'session/new' && !isSignedIn()) return send({ id, error: { code: -32000, message: 'Authentication required' } })
     if (method === 'session/new' || method === 'session/resume') {
       const server = params.mcpServers.find((s) => s.name === 'ensemble')
       if (server) team = { url: server.url, token: server.headers[0].value.replace('Bearer ', '') }

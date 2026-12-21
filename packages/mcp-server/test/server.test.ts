@@ -11,7 +11,12 @@ const tools: TeamTools<string> = {
     if (message.to === 'Bug') throw new Error('secret detail')
     return record('post')(who, message)
   },
-  readMessages: record('read'), listTasks: record('list'), handOffTask: record('hand'), askUser: record('ask')
+  readMessages: record('read'), listTasks: record('list'), handOffTask: record('hand'), askUser: record('ask'),
+  extraTools: async () => [{
+    name: 'sound_make', description: 'Makes a sound. COST WARNING.',
+    inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }
+  }],
+  useTool: async (who, name, args) => record('use')(who, name, args)
 }
 let server: TeamServer<string>
 beforeEach(() => { calls.length = 0; server = new TeamServer(tools) })
@@ -76,4 +81,17 @@ it('lets nobody in without a valid key', async () => {
   server.dismiss(access)
   expect(await status(key)).toBe(401)
   expect(new URL(access.url).hostname).toBe('127.0.0.1')
+})
+
+it('offers connector tools with their own schema, only where asked', async () => {
+  const plain = await connect(await server.admit('Coder', { team: false, ask: false }))
+  expect((await plain.listTools()).tools.map((t) => t.name)).toEqual([])
+  const client = await connect(await server.admit('Coder', { team: false, ask: false, tools: true }))
+  const [tool] = (await client.listTools()).tools
+  expect(tool).toMatchObject({ name: 'sound_make', inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] } })
+  expect(await call(client, 'sound_make', { text: 'door' })).toEqual({ text: 'use ok', isError: false })
+  expect(calls).toEqual([['use', 'Coder', 'sound_make', { text: 'door' }]])
+  expect((await call(client, 'sound_make', { volume: 3 })).isError).toBe(true)
+  await plain.close()
+  await client.close()
 })

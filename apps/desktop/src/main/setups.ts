@@ -18,6 +18,15 @@ export class Setups {
     }]))
   }
 
+  /** An agent installed from the catalogue while the app runs. */
+  add(adapter: AgentAdapter): void {
+    this.items.set(adapter.id, {
+      adapter, checked: false, signIn: null,
+      setup: { ...NOT_INSTALLED, id: adapter.id, name: adapter.name, note: adapter.note, usage: [], busy: null, problem: null }
+    })
+    this.onChange()
+  }
+
   async list(recheck = false): Promise<AgentSetup[]> {
     await Promise.all([...this.items].map(([id, item]) => (recheck || !item.checked) && !item.setup.busy ? this.check(id) : null))
     return [...this.items.values()].map((i) => i.setup)

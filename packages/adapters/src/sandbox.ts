@@ -17,6 +17,8 @@ export interface Confinement {
   dataDirs: string[]
   /** Settings inside dataDirs that could start programs later. Readable, not writable. */
   settings: string[]
+  /** A home folder of its own, used instead of the user's. */
+  ownHome?: string
 }
 
 export function canConfine(): boolean {
@@ -34,6 +36,7 @@ export function confine(file: string, args: string[], c: Confinement): { file: s
     '(allow default)',
     '(deny file-write*)',
     `(allow file-write* ${paths([c.workdir, tmpdir(), ...own])} (regex #"^/dev/"))`,
+    ...(c.ownHome ? [`(allow file-write* ${paths([c.ownHome])})`] : []),
     `(deny file-write* ${paths([...c.protectedPaths, ...c.settings.map(home)])})`,
     `(deny file-read* ${paths(hidden)})`,
     // An app opened through the system runs outside this sandbox, so agents cannot open or control any.

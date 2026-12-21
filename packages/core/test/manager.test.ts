@@ -44,7 +44,7 @@ it('tells the manager when a part failed, and drops what depended on it', async 
 })
 
 it('stops a part that goes quiet, and tells the manager', async () => {
-  await restart(1500)
+  await restart({ quietLimit: 1500 })
   await start('Manager', 'NOTHING', hand('Coder', 'Page', 'SLOW'))
   await until(() => expect(task('Page')?.status).toBe('blocked'))
   await idle()

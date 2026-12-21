@@ -13,13 +13,39 @@ const DECIDE = 'Decide this yourself. Choose what fits the goal best, and say at
 export function Questions({ questions, run }: Props) {
   return (
     <section className="questions" aria-label="Questions for you">
-      <h3>{questions.length === 1 ? 'A question for you' : 'Questions for you'}</h3>
+      <h3>{questions.every((q) => q.cost) ? 'Waiting for your OK' : questions.length === 1 ? 'A question for you' : 'Questions for you'}</h3>
       {questions.map((q) => <QuestionView key={q.id} question={q} run={run} />)}
     </section>
   )
 }
 
 function QuestionView({ question, run }: { question: Question } & Pick<Props, 'run'>) {
+  if (question.cost) return <PaidUse question={question} run={run} />
+  return <Ask question={question} run={run} />
+}
+
+/** An agent wants to use a tool that costs the user money. */
+function PaidUse({ question, run }: { question: Question } & Pick<Props, 'run'>) {
+  const [busy, setBusy] = useState(false)
+  const answer = (text: string) => {
+    setBusy(true)
+    void run(() => api.answerQuestion(question.id, text)).finally(() => setBusy(false))
+  }
+  return (
+    <article className="question paid" aria-label={`Paid use for the ${question.agentRole}`}>
+      <span className="hint">The {question.agentRole} wants to use a paid tool</span>
+      <p className="question-text">{question.text}</p>
+      <p className="warn-box">{question.cost}</p>
+      {busy && <p role="status">Working on it…</p>}
+      <div className="row">
+        <button className="primary" disabled={busy} onClick={() => answer('Approve')}>Approve</button>
+        <button disabled={busy} onClick={() => answer('Decline')}>Decline</button>
+      </div>
+    </article>
+  )
+}
+
+function Ask({ question, run }: { question: Question } & Pick<Props, 'run'>) {
   const [own, setOwn] = useState('')
   const [busy, setBusy] = useState(false)
   const answer = (text: string) => {

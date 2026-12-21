@@ -143,6 +143,15 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE approvals ADD COLUMN task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE;
   -- 1 once the agent has read the answer.
   ALTER TABLE approvals ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Milestone 6: tools that bill per use. Their keys are in the OS keychain, not here.
+  `
+  CREATE TABLE connectors (
+    id TEXT PRIMARY KEY,
+    -- 1: the user approves each paid use.
+    ask INTEGER NOT NULL DEFAULT 1 CHECK (ask IN (0,1)),
+    created_at INTEGER NOT NULL
+  ) STRICT;
   `
 ]
 

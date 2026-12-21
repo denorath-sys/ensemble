@@ -94,7 +94,7 @@ it('stops two agents from handing work back and forth for ever', async () => {
   await start('Coder', 'NOTHING')
   await idle()
   projects.update(project.id, { approvalLevel: 'every_step' })
-  const teamwork = new Teamwork({ db, projects, questions: new Questions(db), onMessage: () => {}, onChange: () => {} })
+  const teamwork = new Teamwork({ db, projects, questions: new Questions(db), connectors: null, onMessage: () => {}, onChange: () => {} })
   let last = team().tasks[0]!
   const next = async (n: number) => {
     const to = last.agentRole === 'Coder' ? 'Writer' : 'Coder'

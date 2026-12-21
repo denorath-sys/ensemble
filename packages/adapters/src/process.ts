@@ -25,9 +25,9 @@ export function killTree(child: ChildProcessWithoutNullStreams, graceMs = 3000):
 
 export interface Output { code: number | null; stdout: string; stderr: string }
 
-export function capture(file: string, args: string[], timeoutMs: number): Promise<Output> {
+export function capture(file: string, args: string[], timeoutMs: number, env?: Record<string, string>): Promise<Output> {
   return new Promise((resolve, reject) => {
-    const child = spawnCli(file, args)
+    const child = spawnCli(file, args, env ? { env: { ...process.env, ...env } } : {})
     let stdout = ''
     let stderr = ''
     child.stdout.setEncoding('utf8').on('data', (s: string) => { stdout += s })

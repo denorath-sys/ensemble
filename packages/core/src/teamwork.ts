@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { Refusal, type HandOff, type TeamTools } from '@ensemble/mcp-server'
+import { Refusal, type ExtraTool, type HandOff, type TeamTools } from '@ensemble/mcp-server'
+import type { Connectors } from './connectors'
 import { Order, type Step } from './order'
 import type { ProjectStore } from './projects'
 import type { Questions } from './questions'
@@ -13,6 +14,7 @@ interface Options {
   db: DatabaseSync
   projects: ProjectStore
   questions: Questions
+  connectors: Connectors | null
   /** Gives a working agent its new messages. */
   onMessage: (projectId: string) => void
   onChange: (projectId: string) => void
@@ -113,6 +115,25 @@ export class Teamwork implements TeamTools<Member> {
     this.o.questions.ask(who, question, options)
     this.o.onChange(who.projectId)
     return 'The user has your question. End your turn now with one short sentence. You are continued with the answer, so do not guess it.'
+  }
+
+  async extraTools(): Promise<ExtraTool[]> {
+    return (await this.o.connectors?.tools()) ?? []
+  }
+
+  /** A paid use waits for the user's OK, unless they chose not to be asked for this connector. */
+  async useTool(who: Member, name: string, args: Record<string, unknown>): Promise<string> {
+    const connectors = this.o.connectors
+    if (!connectors) throw new Refusal('That tool is not available.')
+    const { tool, preset, ask } = await connectors.lookUp(name)
+    if (!tool.paid || !ask) return connectors.call(name, args, this.folderOf(who))
+    this.o.questions.askToPay(who, `${preset.name}: ${preset.describe(name.slice(preset.id.length + 1), args)}`, { tool: name, args, cost: preset.cost })
+    this.o.onChange(who.projectId)
+    return 'This uses the user’s paid credits, so the user approves it first. End your turn now with one short sentence. You are continued with the result.'
+  }
+
+  folderOf(who: { agentId: string }): string {
+    return (this.o.db.prepare('SELECT worktree_path FROM agents WHERE id = ?').get(who.agentId) as { worktree_path: string }).worktree_path
   }
 
   /** Something the whole team should know from the user. */

@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createAdapters } from '@ensemble/adapters'
-import { openDatabase, ProjectStore, TaskRunner, UserError } from '@ensemble/core'
+import { capture, catalogAdapters, createAdapters, findProgram } from '@ensemble/adapters'
+import { Connectors, ELEVENLABS, openDatabase, ProjectStore, TaskRunner, UserError, type ConnectorPreset } from '@ensemble/core'
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron'
 import { API_METHODS, CHANGED, type EnsembleApi, type Reply } from '../api'
+import { Catalog } from './catalog'
+import { KeychainSecrets } from './secrets'
 import { Setups } from './setups'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -22,7 +24,9 @@ function changed(what: string): void {
   }, 80)
 }
 
-function createApi(store: ProjectStore, runner: TaskRunner, setups: Setups): EnsembleApi {
+interface Parts { store: ProjectStore; runner: TaskRunner; setups: Setups; catalog: Catalog; connectors: Connectors }
+
+function createApi({ store, runner, setups, catalog, connectors }: Parts): EnsembleApi {
   return {
     listProjects: async () => store.list(),
     openProject: async (id) => store.open(id),
@@ -72,7 +76,31 @@ function createApi(store: ProjectStore, runner: TaskRunner, setups: Setups): Ens
     installAgent: (id) => setups.install(id),
     signIn: (id) => setups.signIn(id),
     reopenSignIn: (id) => setups.reopenSignIn(id),
-    cancelSignIn: async (id) => setups.cancelSignIn(id)
+    cancelSignIn: async (id) => setups.cancelSignIn(id),
+    getCatalog: (refresh) => catalog.list(refresh),
+    installFromCatalog: async (id) => {
+      const done = catalog.install(id)
+      changed('catalog')
+      await done.finally(() => changed('catalog'))
+    },
+    getEstimates: async () => runner.estimate(),
+    getConnectors: async () => connectors.list(),
+    setConnectorKey: (id, key) => connectors.setKey(id, key),
+    removeConnectorKey: (id) => connectors.removeKey(id),
+    setConnectorAsk: async (id, ask) => connectors.setAsk(id, ask),
+    installConnectorProgram: async (id) => {
+      const script = connectors.installerOf(id)
+      if (!script || process.platform === 'win32') throw new UserError('Install it from its website, then try again.')
+      const result = await capture('/bin/bash', ['-c', `set -o pipefail; ${script}`], 600_000)
+      if (result.code !== 0) {
+        console.error('Installer failed', result.stderr.slice(-500))
+        throw new UserError('It could not be installed. Check your internet connection and try again.')
+      }
+    },
+    openLink: async (url) => {
+      if (!/^https:\/\/[^\s]+$/.test(url)) throw new UserError('This link cannot be opened.')
+      await shell.openExternal(url)
+    }
   }
 }
 
@@ -100,7 +128,7 @@ function keepAwake(on: boolean): void {
 }
 
 /** Asks before quitting during a task, then saves the work before the app ends. */
-function quitSafely(runner: TaskRunner, setups: Setups, close: () => void): void {
+function quitSafely(runner: TaskRunner, setups: Setups, connectors: Connectors, close: () => void): void {
   let state: 'open' | 'closing' | 'closed' = 'open'
   app.on('before-quit', (event) => {
     if (state === 'closed') return
@@ -121,6 +149,7 @@ function quitSafely(runner: TaskRunner, setups: Setups, close: () => void): void
       }
       setups.cancelAll()
       await runner.shutdown()
+      await connectors.close()
       state = 'closed'
       // Not right away: a quit requested while this event is still running is lost.
       setImmediate(() => app.quit())
@@ -128,6 +157,12 @@ function quitSafely(runner: TaskRunner, setups: Setups, close: () => void): void
   })
   // Only now are all windows gone, so nothing can still ask for data.
   app.on('will-quit', close)
+}
+
+/** In tests, a stand-in for the ElevenLabs server, run by Electron's own Node. */
+function connectorPresets(fake: string | undefined): ConnectorPreset[] {
+  if (!fake) return [ELEVENLABS]
+  return [{ ...ELEVENLABS, program: { name: 'electron-as-node', url: '' }, args: [fake], env: { ...ELEVENLABS.env, ELECTRON_RUN_AS_NODE: '1' } }]
 }
 
 function createWindow(): void {
@@ -167,15 +202,27 @@ if (!app.requestSingleInstanceLock()) {
     try {
       const db = openDatabase(join(dataDir, 'ensemble.db'))
       const store = new ProjectStore(db)
-      // Tests can point to stand-in programs. Never in the packaged app.
-      const adapters = createAdapters(app.isPackaged ? undefined : process.env['ENSEMBLE_FAKE_AGENTS'])
+      // Tests can point to stand-in programs and services. Never in the packaged app.
+      const test = (name: string) => (app.isPackaged ? undefined : process.env[name])
+      const adapters = createAdapters(test('ENSEMBLE_FAKE_AGENTS'))
+      const catalog = new Catalog({
+        dataDir, ...(test('ENSEMBLE_REGISTRY_URL') ? { url: test('ENSEMBLE_REGISTRY_URL') } : {}),
+        isTaken: (id) => adapters.some((a) => a.id === id),
+        onInstalled: (adapter) => { adapters.push(adapter); setups.add(adapter) }
+      })
+      adapters.push(...catalogAdapters(catalog.agentsDir, adapters.map((a) => a.id)))
       const setups = new Setups(adapters, () => changed('setup'))
+      const connectors = new Connectors({
+        db, secrets: new KeychainSecrets(join(dataDir, 'keys.json')), presets: connectorPresets(test('ENSEMBLE_FAKE_CONNECTOR')),
+        findProgram: (name) => (name === 'electron-as-node' ? process.execPath : findProgram(name)),
+        onChange: () => changed('connectors')
+      })
       const runner = new TaskRunner({
-        db, projects: store, adapters, worktreeRoot: join(dataDir, 'worktrees'),
+        db, projects: store, adapters, connectors, worktreeRoot: join(dataDir, 'worktrees'),
         onChange: (projectId) => { changed(projectId); keepAwake(runner.busy) }
       })
-      registerApi(createApi(store, runner, setups))
-      quitSafely(runner, setups, () => db.close())
+      registerApi(createApi({ store, runner, setups, catalog, connectors }))
+      quitSafely(runner, setups, connectors, () => db.close())
     } catch (error) {
       console.error('Database could not be opened', error)
       dialog.showErrorBox('Ensemble could not open its data', `${error instanceof Error ? error.message : error}\n\n${dataDir}`)

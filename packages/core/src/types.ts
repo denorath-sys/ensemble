@@ -99,6 +99,36 @@ export interface Task {
 }
 
 /** Something an agent wants the user to decide. */
+/** A tool that bills per use, such as ElevenLabs, as the user sees it. */
+export interface ConnectorView {
+  id: string
+  name: string
+  about: string
+  /** What it costs. Shown wherever it can be used. */
+  cost: string
+  keyUrl: string
+  /** A program it needs that is not on this computer. */
+  program: { name: string; url: string; canInstall: boolean } | null
+  /** False where the computer has no safe store for keys. */
+  canSaveKeys: boolean
+  hasKey: boolean
+  /** The user approves each paid use. */
+  ask: boolean
+  tools: { name: string; paid: boolean }[]
+  starting: boolean
+  problem: string | null
+}
+
+/** What one task took from a plan, learned from the tasks before. */
+export interface Estimate {
+  /** How many tasks it was learned from. */
+  tasks: number
+  /** Per limit the provider reports, in percent of that limit. */
+  perTask: { name: string; percent: number }[]
+  /** Tokens per task, where the agent reports them. */
+  tokens: number | null
+}
+
 export interface Question {
   id: string
   taskId: string
@@ -106,6 +136,8 @@ export interface Question {
   text: string
   options: string[]
   createdAt: number
+  /** Set when an agent wants to use a tool that bills per use: what it costs. */
+  cost: string | null
 }
 
 /** One agent telling another something. */

@@ -17,13 +17,13 @@ export let db: DatabaseSync
 export let projects: ProjectStore
 export let runner: TaskRunner
 export let project: ProjectDetail
-const newRunner = (quietLimit?: number) => new TaskRunner({
-  db, projects, adapters, worktreeRoot: join(dir, 'worktrees'), onChange: () => {}, ...(quietLimit ? { quietLimit } : {})
-})
+type Extra = Pick<ConstructorParameters<typeof TaskRunner>[0], 'quietLimit' | 'connectors'>
+const newRunner = (extra: Extra = {}) => new TaskRunner({ db, projects, adapters, worktreeRoot: join(dir, 'worktrees'), onChange: () => {}, ...extra })
+export const worktrees = () => join(dir, 'worktrees')
 /** As if the app was closed and opened again. */
-export async function restart(quietLimit?: number): Promise<void> {
+export async function restart(extra: Extra = {}): Promise<void> {
   await runner.shutdown()
-  runner = newRunner(quietLimit)
+  runner = newRunner(extra)
 }
 export const team = () => runner.team(project.id)
 export const agent = (role: string) => team().agents.find((a) => a.role === role)!

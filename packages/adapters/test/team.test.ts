@@ -17,7 +17,8 @@ beforeEach(() => {
   writeFileSync(join(workdir, 'agy-signed-in'), '') // Read by the stand-in.
   server = new TeamServer<string>({
     postMessage: async (who, { to }) => `${who} wrote to ${to}`,
-    readMessages: async () => '', listTasks: async () => '', handOffTask: async () => '', askUser: async () => ''
+    readMessages: async () => '', listTasks: async () => '', handOffTask: async () => '', askUser: async () => '',
+    extraTools: async () => [], useTool: async () => ''
   })
 })
 afterEach(async () => { await server.close(); rmSync(workdir, { recursive: true, force: true }) })

@@ -1,4 +1,7 @@
+import { existsSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
+import { checkAccount, signInThrough, type Launch } from './acp-account'
+import type { InstalledAgent } from './catalog'
 import { Cli } from './cli'
 import { isObject, list, number, object, oneLine, text, type Json } from './json'
 import { Rpc, RpcError } from './rpc'
@@ -10,7 +13,7 @@ import type { AgentAdapter, AgentEvent, AgentRun, SetupStatus, SignIn, StartOpti
 // The Agent Client Protocol: one way to drive many agents. https://agentclientprotocol.com
 // Checked with Antigravity CLI 1.6.1 (signed out) and OpenCode 2.6.6 (real tasks).
 
-interface Preset {
+export interface Preset {
   id: string
   name: string
   note: string | null
@@ -23,8 +26,12 @@ interface Preset {
   ownSandbox: boolean
   dataDirs: string[]
   settings: string[]
-  /** Null when it works without an account. */
-  account: { status: string[]; signIn: string[] } | null
+  /** Null when it works without an account. 'protocol': signed in through ACP itself. */
+  account: { status: string[]; signIn: string[] } | null | 'protocol'
+  /** Started from the catalogue: always this program, with these arguments first. */
+  launch?: Launch & { version: string }
+  /** Its data folders are not known, so it gets a home folder of its own, also for signing in. */
+  ownHome?: string
   /** The command that reports how much of the plan is used. */
   usage?: { args: string[]; parse: (output: unknown) => UsageLimit[] }
   /** Picks a model from those offered. Null means none is suitable. */
@@ -70,6 +77,24 @@ export const OPENCODE: Preset = {
     ?? offered.find((m) => /^opencode\/(big-pickle|.*-free)$/.test(m)) ?? null
 }
 
+/** An agent from the catalogue. Ensemble knows only what the registry and the protocol say about it. */
+export function catalogPreset(agent: InstalledAgent): Preset {
+  const { entry } = agent
+  return {
+    id: entry.id,
+    name: entry.name,
+    note: `From the ACP catalogue, made by ${entry.makers || 'its makers'}. Whether it uses your plan or bills per use depends on how you set it up with ${entry.name}.`,
+    cli: { command: agent.file, install: '' },
+    args: [],
+    ownSandbox: false,
+    dataDirs: [],
+    settings: [],
+    ownHome: agent.home,
+    account: 'protocol',
+    launch: { file: agent.file, args: agent.args, env: { ...agent.env, HOME: agent.home }, version: entry.version }
+  }
+}
+
 /** Reports what is left, from 1 down to 0. Seen in version 1.6.1 on a Google AI Plus plan. */
 export function parseAntigravityUsage(output: unknown): UsageLimit[] {
   const data = object(object(object(output).command).data)
@@ -98,7 +123,14 @@ export class AcpAdapter implements AgentAdapter {
   }
 
   async status(): Promise<SetupStatus> {
-    const { account } = this.preset
+    const { account, launch } = this.preset
+    if (launch) {
+      if (!existsSync(launch.file)) return { installed: false, version: null, signedIn: false, billing: null }
+      const found = await checkAccount(launch).catch((error: Error) => { console.error(`${this.name} check failed`, error); return null })
+      // Whether it uses a plan or bills per use depends on how the user set it up.
+      return { installed: true, version: launch.version, signedIn: found?.signedIn ?? false, billing: null }
+    }
+    if (account === 'protocol') throw new Error('A catalogue agent needs its launch')
     const [version, login] = await Promise.all([this.cli.version(), account ? this.cli.capture(account.status) : null])
     if (!version) return { installed: false, version: null, signedIn: false, billing: null }
     if (!account) return { installed: true, version, signedIn: true, billing: 'free' }
@@ -106,11 +138,21 @@ export class AcpAdapter implements AgentAdapter {
     return { installed: true, version, signedIn, billing: signedIn ? 'plan' : null }
   }
 
-  install(): Promise<void> { return this.cli.install() }
+  install(): Promise<void> {
+    if (this.preset.launch) throw new Error('Installed from the catalogue')
+    return this.cli.install()
+  }
 
   async signIn(): Promise<SignIn> {
-    if (!this.preset.account) throw new Error(`${this.name} needs no account`)
-    return this.cli.signIn(this.preset.account.signIn)
+    const { account, launch } = this.preset
+    if (launch) {
+      const found = await checkAccount(launch)
+      const method = found.methods[0]
+      if (!method) throw new Error(found.keyOnly ? `${this.name} only works with a key that bills per use.` : `${this.name} offers no way to sign in.`)
+      return signInThrough(launch, method)
+    }
+    if (!account || account === 'protocol') throw new Error(`${this.name} needs no account`)
+    return this.cli.signIn(account.signIn)
   }
 
   async usage(): Promise<UsageLimit[]> {
@@ -121,7 +163,8 @@ export class AcpAdapter implements AgentAdapter {
   }
 
   async start(options: StartOptions): Promise<AgentRun> {
-    return new AcpRun(this.preset, this.cli.require(), options)
+    const { launch } = this.preset
+    return new AcpRun(this.preset, launch?.file ?? this.cli.require(), options)
   }
 }
 
@@ -139,9 +182,9 @@ class AcpRun extends CliRun {
 
   constructor(preset: Preset, file: string, options: StartOptions) {
     const confined = canConfine()
-    const args = [...preset.args, ...(confined ? [] : (preset.fallbackArgs ?? []))]
+    const args = [...(preset.launch?.args ?? []), ...preset.args, ...(confined ? [] : (preset.fallbackArgs ?? []))]
     const command = confined ? confine(file, args, { ...preset, ...options }) : { file, args }
-    super(preset.name, command.file, command.args, options.workdir, preset.env)
+    super(preset.name, command.file, command.args, options.workdir, { ...preset.launch?.env, ...preset.env })
     this.preset = preset
     this.options = options
     this.confined = confined || preset.ownSandbox

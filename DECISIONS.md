@@ -131,3 +131,42 @@ Connections checked with real programs: Claude Code 2.1.353, Antigravity 1.6.1, 
 
 - The plan to have work reviewed by a different provider is not enforced. It happens when the manager runs on another program than the coder.
 - The app shows questions in its window only. There is no notification on a phone.
+
+## Milestone 6 (2026-12-21)
+
+### The agent catalogue
+
+- **The list is the public ACP registry** (https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json), read when the screen opens and kept for when there is no internet. On 2026-12-21 it had 46 entries.
+- **Each entry gets a verdict.** *Already in Ensemble* (Claude Code, Codex, Antigravity, OpenCode, whose own adapters give more control than the ACP wrappers), *Not allowed* (wrappers made by someone other than the agent's maker: Amp, pi, GLM), *Tested* (none yet) or *Should work*. Old names marked "Legacy" are left out.
+- **Nothing is installed without the user's OK**, and each agent goes into its own folder in Ensemble's data. A download must come over https; when the registry gives a checksum, it must match. 37 of the downloads have none, so the dialog says so. npm packages need Node.js and uv packages need uv on the computer; Ensemble says so instead of installing them.
+- **A catalogue agent gets a home folder of its own**, used for its settings, its sign-in and its runs. Ensemble does not know where each agent keeps its data, so the sandbox lets it write only there and in the work folder. The cost: an agent the user already signed in to in a terminal needs one more sign-in in Ensemble.
+- **Signing in goes through the protocol.** Ensemble asks the agent for its sign-in methods and runs the agent's own flow, which opens the provider's page. A method that needs a terminal is run in the background. Methods that need an API key are not offered: they bill per use. Values the agent asks to set, such as PATH or NODE_OPTIONS, are dropped, as the protocol advises.
+- **Whether it is signed in** is asked through the protocol: `auth/status` where the agent has it, otherwise by opening a session in an empty folder, which sends nothing to a model.
+
+### The estimate
+
+- **Learned, not guessed.** Before and after each task Ensemble reads how full the plan is, where the provider reports it (Codex, Antigravity), and keeps the difference. The estimate is the middle value of the last 12 tasks. Tasks that ran next to another one of the same program, or across a reset, are left out, because their share cannot be told apart.
+- **Shown before starting**, under "What this may use": how full each plan is, what a task has taken, and roughly how many more fit. Claude Code does not report how full the plan is, so only its warnings near the limit are shown. Paid tools are listed with what they cost.
+
+### Paid tools (connectors)
+
+- **ElevenLabs runs through its own MCP server** (`elevenlabs-mcp`, by ElevenLabs, MIT), pinned to 0.12.2 and started with uv. Ensemble is the server's client, and agents reach its tools through Ensemble's team server. So the key never reaches an agent or a config file.
+- **ElevenLabs has marked this server as replaced** by a hosted one at https://api.elevenlabs.io/v1/mcp, which signs in with OAuth instead of a key. The brief asks for the user's own keys, so the local server is used for now. Moving to the hosted one would mean Ensemble keeps an OAuth sign-in for ElevenLabs; that is a decision for later.
+- **Keys are encrypted with a key from the OS keychain** (Electron's safeStorage) and stored in `keys.json` in Ensemble's data, never in plain text. On Linux without a keyring nothing is saved. A key is kept only when the server starts with it.
+- **Only tools that make something are offered**: speech, sound effects, music, and the free tools to find voices and check the balance. Phone calls, voice cloning and agent management are left out.
+- **Every paid use waits for the user's OK** by default, at every approval level, as a card that says what it costs. The agent's run ends, and it goes on with the result once the user decides, as with questions. The user can turn the asking off per tool. A tool is paid when ElevenLabs marks it with a cost warning.
+- **Files the tool returns go into the agent's own folder**, under `media/`, and become part of its work. When the user approves while the agent works on something else, the files wait and are added when the task goes on.
+
+### Checked
+
+- Unit tests: the registry, installing from a local server with and without a matching checksum, signing in through the protocol in both ways, the estimate, and connectors with a stand-in ElevenLabs server.
+- App test: add an agent from a stand-in registry, sign in to it, save a key (stored encrypted), give it a task that wants a sound, approve it, and find the file in the project.
+
+### Known gaps
+
+- **No real catalogue agent was installed yet.** Downloading and running a third-party agent on this Mac was refused by the safety check of this session. The user should try one (the PLAN's test for this milestone).
+- **The real ElevenLabs server was not run.** It needs the user's key, which only the user may enter, and uv, which is not on this Mac yet.
+- Catalogue agents cannot be updated or removed in the app yet.
+- If the app closes while an approved paid use runs, the result is lost and the card is shown again. Approving again would pay again.
+- The estimate counts tasks, but a request to the manager becomes several tasks. It says so; a per-request figure needs more history.
+

@@ -2,10 +2,12 @@ import type { ProjectDetail, ProjectSummary } from '@ensemble/core/types'
 import { useCallback, useEffect, useState } from 'react'
 import { api, messageOf } from './api'
 import { Board } from './Board'
+import { Catalog } from './Catalog'
+import { Connectors } from './Connectors'
 import { Dialog } from './Dialog'
 import { NewProject } from './NewProject'
 
-type View = { name: 'home' } | { name: 'new' } | { name: 'project'; project: ProjectDetail }
+type View = { name: 'home' } | { name: 'new' } | { name: 'catalog' } | { name: 'connectors' } | { name: 'project'; project: ProjectDetail }
 
 export function App() {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null)
@@ -82,6 +84,10 @@ export function App() {
             ))}
           </ul>
         )}
+        <div className="sidebar-actions sidebar-foot">
+          <button className="quiet" aria-current={view.name === 'catalog' ? 'page' : undefined} onClick={() => { setError(null); setView({ name: 'catalog' }) }}>Agent catalogue</button>
+          <button className="quiet" aria-current={view.name === 'connectors' ? 'page' : undefined} onClick={() => { setError(null); setView({ name: 'connectors' }) }}>Paid tools</button>
+        </div>
       </nav>
 
       <main>
@@ -92,6 +98,8 @@ export function App() {
           </div>
         )}
         {view.name === 'home' && projects && <Home empty={projects.length === 0} onNew={startNew} />}
+        {view.name === 'catalog' && <Catalog onError={setError} />}
+        {view.name === 'connectors' && <Connectors onError={setError} />}
         {view.name === 'new' && <NewProject onCreated={show} onCancel={() => setView({ name: 'home' })} />}
         {view.name === 'project' && (
           <Board

@@ -1,10 +1,11 @@
 import type { AgentEvent } from '@ensemble/adapters/types'
-import type { Activity, AgentCard, AgentStatus, Message, ProjectDetail, Team } from '@ensemble/core/types'
+import type { Activity, AgentCard, AgentStatus, ConnectorView, Estimate as Learned, Message, ProjectDetail, Team } from '@ensemble/core/types'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { AgentSetup } from '../../api'
 import { api, messageOf, onChange } from './api'
 import { AddAgent } from './AddAgent'
 import { Dialog } from './Dialog'
+import { Estimate } from './Estimate'
 import { Questions } from './Questions'
 import { SetupCard } from './SetupCard'
 import { suggestTeam } from './suggestTeam'
@@ -25,6 +26,8 @@ const AGENT_STATUS: Record<AgentStatus, string> = {
 export function TeamPanel({ project, onError, onMerged, children }: Props) {
   const [team, setTeam] = useState<Team | null>(null)
   const [setups, setSetups] = useState<AgentSetup[] | null>(null)
+  const [estimates, setEstimates] = useState<Record<string, Learned>>({})
+  const [connectors, setConnectors] = useState<ConnectorView[]>([])
   const [prompt, setPrompt] = useState<string | null>(null)
   const [chosen, setChosen] = useState('')
   const [removing, setRemoving] = useState<AgentCard | null>(null)
@@ -37,15 +40,22 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
 
   const loadTeam = useCallback(() => run(async () => setTeam(await api.getTeam(project.id))), [run, project.id])
   const loadSetups = useCallback((recheck: boolean) => run(async () => setSetups(await api.getSetups(recheck))), [run])
+  const loadEstimates = useCallback(() => run(async () => {
+    const [e, c] = await Promise.all([api.getEstimates(), api.getConnectors()])
+    setEstimates(e)
+    setConnectors(c)
+  }), [run])
 
   useEffect(() => {
     void loadTeam()
     void loadSetups(true)
+    void loadEstimates()
     return onChange((what) => {
       if (what === project.id) void loadTeam()
       if (what === 'setup') void loadSetups(false)
+      if (what === 'connectors') void loadEstimates()
     })
-  }, [loadTeam, loadSetups, project.id])
+  }, [loadTeam, loadSetups, loadEstimates, project.id])
 
   // A finished task may have added a checkpoint, which belongs to the project.
   const doneCount = team?.tasks.filter((t) => t.status === 'done').length
@@ -54,9 +64,10 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
     if (lastDone.current !== undefined && doneCount !== lastDone.current) {
       void run(async () => onMerged(await api.openProject(project.id)))
       void loadSetups(true) // Shows how much of the plan the task used.
+      void loadEstimates()
     }
     lastDone.current = doneCount
-  }, [doneCount, loadSetups, onMerged, project.id, run])
+  }, [doneCount, loadSetups, loadEstimates, onMerged, project.id, run])
 
   if (!team || !setups) return <div className="columns"><section />{children}</div>
 
@@ -134,6 +145,8 @@ export function TeamPanel({ project, onError, onMerged, children }: Props) {
               {agent.status === 'working' && <span className="hint">The {agent.role} is busy. Others can still start.</span>}
               {!isReady(agent.adapter) && <span className="hint">Connect {nameOf(agent.adapter)} below first.</span>}
             </div>
+            <Estimate adapters={[...new Set(agent.isManager ? team.agents.map((a) => a.adapter) : [agent.adapter])]}
+              setups={setups} estimates={estimates} connectors={connectors} forTeam={agent.isManager} />
           </form>
         )}
         {connected.length > 0 && <AddAgent projectId={project.id} choices={connected} taken={team.agents.map((a) => a.role)} hasManager={manager !== undefined} run={run} />}

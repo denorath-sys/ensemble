@@ -1,4 +1,5 @@
 export * from './types'
 export { openDatabase } from './db'
 export { ProjectStore } from './projects'
+export { Connectors, ELEVENLABS, type ConnectorPreset, type Secrets } from './connectors'
 export { TaskRunner } from './runner'

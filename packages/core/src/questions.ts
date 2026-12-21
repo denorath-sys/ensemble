@@ -3,7 +3,12 @@ import type { DatabaseSync } from 'node:sqlite'
 import { Refusal } from '@ensemble/mcp-server'
 import { UserError, type Question } from './types'
 
-interface Row { id: string; task_id: string; role: string; title: string; options: string; answer: string | null; created_at: number }
+interface Row { id: string; task_id: string; kind: 'question' | 'paid_call'; role: string; title: string; detail: string; options: string; answer: string | null; created_at: number }
+
+/** What a paid use would do, kept until the user decides. */
+export interface PaidUse { tool: string; args: Record<string, unknown>; cost: string }
+export const APPROVE = 'Approve'
+export const DECLINE = 'Decline'
 
 const MAX_OPEN = 3
 const MAX_ANSWER = 4000
@@ -28,10 +33,26 @@ export class Questions {
       .run(randomUUID(), who.projectId, who.agentId, who.taskId, question, JSON.stringify([...new Set(options)]), Date.now())
   }
 
+  askToPay(who: { projectId: string; agentId: string; taskId: string }, title: string, use: PaidUse): void {
+    const open = this.rows("q.status = 'pending' AND q.task_id = ?", who.taskId)
+    if (open.length >= MAX_OPEN) throw new Refusal('The user already has several questions from you. End your turn and wait for the answers.')
+    this.db.prepare(`INSERT INTO approvals (id, project_id, agent_id, task_id, kind, title, detail, options, created_at)
+                     VALUES (?,?,?,?,'paid_call',?,?,?,?)`)
+      .run(randomUUID(), who.projectId, who.agentId, who.taskId, title, JSON.stringify(use), JSON.stringify([APPROVE, DECLINE]), Date.now())
+  }
+
+  /** A paid use the user has not decided on yet, or null when it is something else. */
+  paidUse(id: string): (PaidUse & { taskId: string; agentId: string }) | null {
+    const row = this.db.prepare("SELECT task_id, agent_id, detail FROM approvals WHERE id = ? AND kind = 'paid_call' AND status = 'pending'").get(id) as
+      { task_id: string; agent_id: string; detail: string } | undefined
+    return row ? { ...(JSON.parse(row.detail) as PaidUse), taskId: row.task_id, agentId: row.agent_id } : null
+  }
+
   /** Not answered yet, oldest first. */
   open(projectId: string): Question[] {
     return this.rows("q.status = 'pending' AND q.project_id = ?", projectId).map((q) => ({
-      id: q.id, taskId: q.task_id, agentRole: q.role, text: q.title, options: JSON.parse(q.options) as string[], createdAt: q.created_at
+      id: q.id, taskId: q.task_id, agentRole: q.role, text: q.title, options: JSON.parse(q.options) as string[], createdAt: q.created_at,
+      cost: q.kind === 'paid_call' ? (JSON.parse(q.detail) as PaidUse).cost : null
     }))
   }
 
@@ -54,7 +75,8 @@ export class Questions {
       for (const { id } of rows) this.db.prepare('UPDATE approvals SET told = ? WHERE id = ?').run(told, id)
     }
     mark(1)
-    return { text: rows.map((q) => `You asked: ${q.title}\nThe user answered: ${q.answer}`).join('\n\n'), undo: () => mark(0) }
+    const told = (q: Row) => (q.kind === 'paid_call' ? `You wanted to use ${q.title}\n${q.answer}` : `You asked: ${q.title}\nThe user answered: ${q.answer}`)
+    return { text: rows.map(told).join('\n\n'), undo: () => mark(0) }
   }
 
   /** The questions no longer matter, because the task goes on or ends without an answer. */
@@ -64,6 +86,6 @@ export class Questions {
 
   private rows(where: string, value: string): Row[] {
     return this.db.prepare(`SELECT q.*, a.role FROM approvals q JOIN agents a ON a.id = q.agent_id
-                            WHERE q.kind = 'question' AND ${where} ORDER BY q.created_at, q.rowid`).all(value) as unknown as Row[]
+                            WHERE q.kind IN ('question','paid_call') AND ${where} ORDER BY q.created_at, q.rowid`).all(value) as unknown as Row[]
   }
 }

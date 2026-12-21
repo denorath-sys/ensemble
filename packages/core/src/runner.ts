@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { cp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AgentAdapter, AgentEvent, AgentRun, RunResult } from '@ensemble/adapters/types'
@@ -9,15 +9,17 @@ import {
   catchUp, commitAll, excludeSecrets, gitDir, hasChanges, hasConflictMarkers, headCommit, mergeBranch,
   removeWorktree, restore, retireBranch, useWorktree
 } from './git'
+import { MEDIA, type Connectors } from './connectors'
+import { Estimates } from './estimates'
 import { instructionsFor, writeTeamFiles, type Teammate } from './instructions'
 import { Order, type Step } from './order'
 import type { ProjectStore } from './projects'
 import { passedOn, promptFor, type Report } from './prompts'
-import { Questions } from './questions'
+import { APPROVE, Questions } from './questions'
 import { branchOf, Teamwork, type Member } from './teamwork'
 import {
   UserError,
-  type Activity, type AddAgentInput, type AgentCard, type ApprovalLevel, type ProjectDetail, type StartTaskInput, type StartTaskResult,
+  type Activity, type AddAgentInput, type Estimate, type AgentCard, type ApprovalLevel, type ProjectDetail, type StartTaskInput, type StartTaskResult,
   type Task, type TaskStatus, type Team
 } from './types'
 
@@ -45,6 +47,8 @@ interface Options {
   onChange: (projectId: string) => void
   /** How long an agent may go without any sign of life, in milliseconds. */
   quietLimit?: number
+  /** Tools that bill per use, such as ElevenLabs. */
+  connectors?: Connectors
 }
 
 interface Job {
@@ -70,17 +74,21 @@ export class TaskRunner {
   /** The last git operation of each project. They take turns. */
   private readonly turns = new Map<string, Promise<unknown>>()
   private readonly questions: Questions
+  private readonly estimates: Estimates
   private readonly teamwork: Teamwork
   private readonly server: TeamServer<Member>
   /** Tasks that were next when the app closed. Opening the app must not start work by itself. */
   private readonly held = new Set<string>()
   private closing = false
+  /** Paid uses the user approved that are running now. */
+  private readonly paying = new Set<string>()
 
   constructor(options: Options) {
     this.o = options
     this.questions = new Questions(options.db)
+    this.estimates = new Estimates(options.db)
     this.teamwork = new Teamwork({
-      db: options.db, projects: options.projects, questions: this.questions, onChange: options.onChange,
+      db: options.db, projects: options.projects, questions: this.questions, connectors: options.connectors ?? null, onChange: options.onChange,
       onMessage: (projectId) => {
         for (const [agentId, job] of this.active) if (job.projectId === projectId) void this.passOn(agentId, job)
       }
@@ -90,6 +98,9 @@ export class TaskRunner {
   }
 
   get busy(): boolean { return this.active.size > 0 }
+
+  /** Per agent program: what one task usually takes from its plan. */
+  estimate(): Record<string, Estimate> { return this.estimates.all() }
 
   team(projectId: string): Team {
     const { db } = this.o
@@ -189,7 +200,9 @@ export class TaskRunner {
   }
 
   /** Gives an agent the user's answer, and lets it go on as soon as it is free. */
-  answerQuestion(questionId: string, answer: string): void {
+  async answerQuestion(questionId: string, answer: string): Promise<void> {
+    const paid = this.questions.paidUse(questionId)
+    if (paid) answer = await this.pay(questionId, paid, answer === APPROVE)
     const task = this.task(this.questions.answer(questionId, answer))
     const agent = this.agent(task.assignee_id)
     const free = !this.closing && !this.active.has(agent.id) && this.active.size < MAX_WORKING
@@ -198,6 +211,29 @@ export class TaskRunner {
       if (!project.missing) this.launch(project, agent, task)
     }
     this.o.onChange(task.project_id)
+  }
+
+  /**
+   * Runs a paid use the user approved. The agent may be on another task meanwhile, so files
+   * wait in a folder of their own until this task goes on.
+   */
+  private async pay(questionId: string, paid: NonNullable<ReturnType<Questions['paidUse']>>, approved: boolean): Promise<string> {
+    if (!approved) return 'The user said no to this. Continue without it, and mention it in your closing summary.'
+    const { connectors } = this.o
+    if (!connectors) throw new UserError('Connectors are not available.')
+    if (this.paying.has(questionId)) throw new UserError('This is already being done.')
+    this.paying.add(questionId)
+    try {
+      return `The user approved it. ${await connectors.call(paid.tool, paid.args, this.heldFor(paid.taskId))}`
+    } catch (error) {
+      return `The user approved it, but it did not work: ${error instanceof Error ? error.message : String(error)}. Continue without it.`
+    } finally {
+      this.paying.delete(questionId)
+    }
+  }
+
+  private heldFor(taskId: string): string {
+    return join(this.o.worktreeRoot, 'held', taskId)
   }
 
   /** Starts everything whose turn has come and whose agent is free. */
@@ -362,6 +398,7 @@ export class TaskRunner {
       await excludeSecrets(project.path)
       await writeTeamFiles(project, team)
       await useWorktree(project.path, worktree, task.branch)
+      await this.bringHeld(task.id, worktree)
       // An earlier attempt may have saved unresolved markers on the branch, so look for those too.
       return (await catchUp(worktree, (await headCommit(project.path))!)) ||
         ((await hasConflictMarkers(worktree)) && !(await hasConflictMarkers(project.path)))
@@ -370,11 +407,12 @@ export class TaskRunner {
     this.o.db
       .prepare('INSERT INTO sessions (id, agent_id, task_id, external_id, started_at) VALUES (?,?,?,?,?)')
       .run(sessionId, agent.id, task.id, resume ?? null, Date.now())
+    void this.estimates.read(adapter, sessionId)
 
     const unread = this.teamwork.takeUnread(agent.id, project.id)
     const answers = this.questions.takeAnswers(task.id)
-    const offer = { team: team.length > 1, ask: project.approvalLevel !== 'auto' }
-    const access = offer.team || offer.ask ? await this.server.admit({ projectId: project.id, agentId: agent.id, taskId: task.id }, offer) : null
+    const offer = { team: team.length > 1, ask: project.approvalLevel !== 'auto', tools: !!this.o.connectors }
+    const access = offer.team || offer.ask || offer.tools ? await this.server.admit({ projectId: project.id, agentId: agent.id, taskId: task.id }, offer) : null
     const start = async (): Promise<RunResult> => {
       if (job.stopped) { unread?.undo(); return STOPPED }
       return this.follow(adapter.id, sessionId, agent, job, await adapter.start({
@@ -396,6 +434,7 @@ export class TaskRunner {
     const sessionStatus = { ok: 'finished', failed: 'failed', stopped: 'stopped' }[result.outcome]
     this.o.db.prepare('UPDATE sessions SET status = ?, error = ?, ended_at = ? WHERE id = ?')
       .run(sessionStatus, result.outcome === 'ok' ? null : result.message, Date.now(), sessionId)
+    if (result.outcome === 'ok') void this.estimates.read(adapter, sessionId)
 
     return this.inTurn(project.id, () => this.deliver(project, agent, task, result, clash, first))
   }
@@ -491,6 +530,14 @@ export class TaskRunner {
     }
     if (quiet && !job.stopped) return { ...STOPPED, ...result, outcome: 'failed', message: `The agent gave no sign of life for ${Math.round(limit / 60_000)} minutes, so it was stopped. The work so far is kept.` }
     return result ?? { ...STOPPED, outcome: 'failed', message: 'The agent ended without a result.' }
+  }
+
+  /** Files from paid uses approved while the agent was away. */
+  private async bringHeld(taskId: string, worktree: string): Promise<void> {
+    const held = this.heldFor(taskId)
+    if (!existsSync(join(held, MEDIA))) return
+    await cp(join(held, MEDIA), join(worktree, MEDIA), { recursive: true, force: false })
+    await rm(held, { recursive: true, force: true })
   }
 
   /** Unfinished work goes on the task's own branch, so switching tasks never loses it. */

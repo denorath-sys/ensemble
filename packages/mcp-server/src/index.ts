@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { localhostHostValidation, localhostOriginValidation, NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node'
-import { McpServer } from '@modelcontextprotocol/server'
+import { fromJsonSchema, McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
 /** What the team can do. `who` is the agent that asks, as given to `admit`. Each answer is text for that agent. */
@@ -12,6 +12,16 @@ export interface TeamTools<Who> {
   listTasks(who: Who): Promise<string>
   handOffTask(who: Who, task: HandOff): Promise<string>
   askUser(who: Who, question: { question: string; options: string[] }): Promise<string>
+  /** Tools from connectors, such as ElevenLabs. */
+  extraTools(who: Who): Promise<ExtraTool[]>
+  useTool(who: Who, name: string, args: Record<string, unknown>): Promise<string>
+}
+
+export interface ExtraTool {
+  name: string
+  description: string
+  /** A JSON schema, as the connector gave it. */
+  inputSchema: Record<string, unknown>
 }
 
 export interface HandOff {
@@ -28,6 +38,8 @@ export interface Offer {
   team: boolean
   /** The user wants to be asked. */
   ask: boolean
+  /** Connector tools, such as ElevenLabs. */
+  tools?: boolean
 }
 
 /** Where an agent finds the team tools, and the key that says who it is. */
@@ -99,15 +111,21 @@ export class TeamServer<Who> {
     // No session is kept, so there is nothing to listen to or to end.
     if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }).end(); return }
 
-    const server = this.serverFor(member.who, member.offer)
+    const server = await this.serverFor(member.who, member.offer)
     const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.once('close', () => { void server.close() })
     await server.connect(transport)
     await transport.handleRequest(req, res)
   }
 
-  private serverFor(who: Who, offer: Offer): McpServer {
+  private async serverFor(who: Who, offer: Offer): Promise<McpServer> {
     const server = new McpServer({ name: 'ensemble', version: '0.1.0' }, { instructions: ABOUT })
+    for (const tool of offer.tools ? await this.tools.extraTools(who).catch(() => []) : []) {
+      server.registerTool(tool.name, {
+        description: tool.description,
+        inputSchema: fromJsonSchema<Record<string, unknown>>(tool.inputSchema as Parameters<typeof fromJsonSchema>[0])
+      }, (args) => reply(() => this.tools.useTool(who, tool.name, args)))
+    }
     if (offer.ask) {
       server.registerTool('ask_user', {
         description: 'Ask the user one question that only they can decide. The answer may take hours, so your turn ends with it: finish what does not depend on the answer, ask, and stop. You are continued with the answer.',

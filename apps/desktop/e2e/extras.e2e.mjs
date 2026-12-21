@@ -1,0 +1,96 @@
+// The catalogue, a paid tool and the estimate: add an agent, add a key, approve one sound.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { appTest } from './harness.mjs'
+
+const fakes = fileURLToPath(new URL('../../../packages/adapters/test', import.meta.url))
+const connector = fileURLToPath(new URL('../../../packages/core/test/fake-connector.mjs', import.meta.url))
+
+await appTest('extras', async ({ launch, shot, chooseFolder, work, dataDir }) => {
+  // A registry and a release, as their makers would publish them.
+  const archive = execFileSync('tar', ['-cz', '-C', fakes, 'fake-catalog.mjs', 'fake-acp.mjs', 'fake-team.mjs'])
+  const server = createServer((req, res) => {
+    if (req.url === '/agent.tar.gz') return res.end(archive)
+    if (req.url !== '/registry.json') return res.writeHead(404).end()
+    const platform = `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`
+    res.end(JSON.stringify({ version: '1.0.0', agents: [
+      { id: 'fake-agent', name: 'Fake Agent', version: '2.0.0', description: 'Writes files for tests.', authors: ['Tests'], license: 'MIT',
+        distribution: { binary: { [platform]: { archive: `http://127.0.0.1:${server.address().port}/agent.tar.gz`, cmd: './fake-catalog.mjs', sha256: createHash('sha256').update(archive).digest('hex') } } } },
+      { id: 'amp-acp', name: 'Amp', version: '1.0.0', description: 'A wrapper by someone else.', distribution: { npx: { package: 'amp-acp' } } },
+      { id: 'codex-acp', name: 'Codex', version: '1.0.0', description: 'A wrapper.', distribution: { npx: { package: 'codex-acp' } } }
+    ] }))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const { page } = await launch({ ENSEMBLE_REGISTRY_URL: `http://127.0.0.1:${server.address().port}/registry.json`, ENSEMBLE_FAKE_CONNECTOR: connector })
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await page.setViewportSize({ width: 1180, height: 1100 })
+
+    // The catalogue: one agent can be added, the others say why not.
+    await button('Agent catalogue').click()
+    const fake = page.getByRole('listitem', { name: 'Fake Agent' })
+    await fake.waitFor()
+    await page.getByRole('listitem', { name: 'Amp' }).getByText(/maker’s own program/).waitFor()
+    await page.getByRole('listitem', { name: 'Codex' }).getByText('Already in Ensemble as Codex.').waitFor()
+    await shot('extras-1-catalogue')
+    await fake.getByRole('button', { name: 'Add' }).click()
+    await page.getByRole('dialog').getByText(/checks that it arrived unchanged/).waitFor()
+    await shot('extras-2-add')
+    await page.getByRole('dialog').getByRole('button', { name: 'Add' }).click()
+    await page.getByText('Fake Agent is added.', { exact: false }).waitFor()
+    await fake.getByText('✓ Added').waitFor()
+
+    // A paid tool: the cost is said first, and the key goes into the keychain.
+    await button('Paid tools').click()
+    const card = page.getByRole('article', { name: 'ElevenLabs connection' })
+    await card.getByText(/bills per use/).first().waitFor()
+    await card.getByLabel('Your ElevenLabs API key').fill('sk_wrong')
+    await card.getByRole('button', { name: 'Save key' }).click()
+    await page.getByRole('alert').getByText(/could not be started/).first().waitFor()
+    await page.getByRole('button', { name: 'Dismiss' }).click()
+    await card.getByLabel('Your ElevenLabs API key').fill('sk_good')
+    await card.getByRole('button', { name: 'Save key' }).click()
+    await card.getByText('✓ Connected').waitFor({ timeout: 15_000 })
+    await card.getByText('Agents can use 2 of its tools; 1 of them cost credits.').waitFor()
+    await shot('extras-3-paid-tool')
+    const keys = readFileSync(join(dataDir, 'keys.json'), 'utf8')
+    assert.ok(keys.includes('connector:elevenlabs') && !keys.includes('sk_good'), 'the key is stored encrypted')
+
+    // The new agent signs in through its own flow, then joins a team.
+    await button('New project').first().click()
+    await page.getByLabel('Name').fill('Harbour')
+    await page.getByLabel(/What|Goal/).first().fill('A game with sounds')
+    await chooseFolder(work)
+    await button('Change…').click()
+    await button('Create project').click()
+    await button('Connect Fake Agent').click()
+    await page.getByRole('article', { name: 'Fake Agent setup' }).getByText('✓ Connected').waitFor({ timeout: 15_000 })
+    await page.getByLabel('Agent', { exact: true }).selectOption({ label: 'Fake Agent' })
+    await page.getByLabel('Role').fill('Sound designer')
+    await button('Add to team').click()
+
+    // The estimate names the paid tool. The paid use waits for the user.
+    const box = page.getByLabel('Give a task')
+    await box.fill(`Add a door sound\nTEAM elevenlabs_text_to_sound_effects {"text":"door creak","duration_seconds":3}`)
+    await page.getByText('What this may use').click()
+    await page.locator('.estimate').getByText('bills per use. Each use waits for your OK.', { exact: false }).waitFor()
+    await page.locator('.estimate').getByText('no estimate yet', { exact: false }).waitFor()
+    await button('Start task').click()
+    const paid = page.getByRole('article', { name: 'Paid use for the Sound designer' })
+    await paid.getByText('ElevenLabs: Make the sound “door creak”, 3 s').waitFor({ timeout: 15_000 })
+    await shot('extras-4-approve')
+    assert.ok(!existsSync(join(work, 'Harbour/media')))
+    await paid.getByRole('button', { name: 'Approve' }).click()
+    await paid.waitFor({ state: 'detached', timeout: 15_000 })
+    await page.locator('.tasks li').filter({ hasText: 'Add a door sound' }).getByText('Done', { exact: true }).waitFor({ timeout: 15_000 })
+    assert.equal(readFileSync(join(work, 'Harbour/media/sfx_door.mp3'), 'utf8'), 'sound of door creak, 3s')
+    await shot('extras-5-done')
+  } finally {
+    server.close()
+  }
+}, 80_000)
