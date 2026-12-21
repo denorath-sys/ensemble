@@ -146,7 +146,7 @@ it('never merges a clash by itself, and lets the agent combine both sides', asyn
   await idle()
   delete process.env.FAKE_RESOLVE
   expect(task().status).toBe('done')
-  expect(readFileSync(join(project.path, 'README.md'), 'utf8')).toBe('both versions\n')
+  expect(readFileSync(join(project.path, 'README.md'), 'utf8').replace(/\r\n/g, '\n')).toBe('both versions\n')
 })
 
 it('forgets a project, clears the copy and keeps the folder', async () => {

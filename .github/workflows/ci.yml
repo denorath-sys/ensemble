@@ -36,7 +36,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q gnome-keyring
-          dbus-run-session -- bash -c 'printf "" | gnome-keyring-daemon --unlock --components=secrets > /dev/null && XDG_CURRENT_DESKTOP=GNOME xvfb-run -a node apps/desktop/e2e/run.mjs'
+          dbus-run-session -- bash -c '
+            printf "" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            export XDG_CURRENT_DESKTOP=GNOME
+            xvfb-run -a npx electron --password-store=gnome-libsecret apps/desktop/e2e/keyring.cjs
+            xvfb-run -a node apps/desktop/e2e/run.mjs'
       - name: Keep screenshots
         if: always()
         uses: actions/upload-artifact@v7
