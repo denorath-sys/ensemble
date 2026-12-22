@@ -112,7 +112,7 @@ await appTest('result', async ({ launch, shot, chooseFolder, work, dataDir }) =>
   // The next task changes it, and the open result follows by itself.
   await task.fill('Make it red')
   await button('Send').click()
-  await page.getByText('Now it is red.').waitFor()
+  await text.getByText('Now it is red.').waitFor() // Not the same words in the list of steps.
   await button('See the result').nth(1).waitFor()
   await page.waitForFunction(() => document.querySelector('iframe'))
   for (let i = 0; i < 40 && (await colour().catch(() => '')) !== 'rgb(200, 0, 0)'; i++) await page.waitForTimeout(50)

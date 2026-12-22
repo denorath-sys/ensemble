@@ -60,12 +60,14 @@ it('hands a task on once the first agent’s work is in the project, and back ag
 })
 
 it('gives messages to a working teammate at once, and to others with their next task', async () => {
-  vi.stubEnv('FAKE_WORK_MS', process.platform === 'win32' ? '3000' : '600') // Starting the Coder takes longer on Windows.
+  const enough = join(dir, 'enough') // The Writer works until the messages are there, however slow the computer is.
+  vi.stubEnv('FAKE_WORK_UNTIL', enough)
   await start('Writer', 'Write it')
   await vi.waitFor(() => expect(said('Writer')).toContain('Starting the work.'), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 10 })
   await start('Coder', `NOTHING\n${tool('post_message', { to: 'the Writer', text: 'The hero is called Bo.' })}\n${tool('post_message', { to: 'Writer', text: 'The hero is called Bo.' })}`)
+  await vi.waitFor(() => expect(said('Coder')).toMatch(/Sent to the Writer.*\nYou already sent this message/), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 10 })
+  writeFileSync(enough, '')
   await idle()
-  expect(said('Coder')).toMatch(/Sent to the Writer.*\nYou already sent this message/)
   expect(said('Writer').match(/Finished with/g)).toHaveLength(2) // Its own task, then the message.
   expect(team().messages).toMatchObject([{ from: 'Coder', to: 'Writer', text: 'The hero is called Bo.' }])
 

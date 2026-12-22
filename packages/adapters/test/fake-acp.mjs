@@ -1,5 +1,5 @@
 // Stands in for any ACP agent in tests. Message shapes copied from OpenCode 2.6.6.
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -88,7 +88,8 @@ export async function serveAcp({ file, signedIn = true, models = [], authMethods
         await call('c4', 'edit', 'write', '/etc/hosts')
         return send({ id, result: { stopReason: 'end_turn' } })
       }
-      await wait(Number(process.env.FAKE_WORK_MS ?? 20))
+      if (process.env.FAKE_WORK_UNTIL) while (!existsSync(process.env.FAKE_WORK_UNTIL)) await wait(20) // A test says when.
+      else await wait(Number(process.env.FAKE_WORK_MS ?? 20))
       if (!prompt.includes('ESCAPE')) say(`Finished with ${model ?? 'the default model'}.`)
       send({ id, result: { stopReason: prompt.includes('CANCEL') ? 'cancelled' : 'end_turn', usage: { inputTokens: 4, outputTokens: 2 } } })
     }
