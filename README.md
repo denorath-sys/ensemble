@@ -12,10 +12,8 @@
 A desktop app that lets one person run several AI coding agents together on one project, using the plans they already pay for.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/project-dark.png">
-    <img alt="A project: the manager split the request into two tasks, Codex built the page, OpenCode chose the colours, and the manager checked both" src="docs/images/project.png" width="880">
-  </picture>
+  <img alt="One sentence to the manager: it splits up the work, Codex and OpenCode work at the same time, and the manager checks the result" src="docs/images/demo.gif" width="880">
+  <br><a href="https://denorath-sys.github.io/ensemble/ensemble-demo.mp4">Watch the whole video (44 seconds)</a>
 </p>
 
 ## What it does
@@ -39,7 +37,7 @@ A desktop app that lets one person run several AI coding agents together on one 
   </tr>
 </table>
 
-<sub>The pictures show the real app; the agents' answers in them are demo content.</sub>
+<sub>The pictures and the video show the real app; the agents' answers in them are demo content, and the waiting time is shortened.</sub>
 
 **Status:** a first test release. All 7 milestones are built and tested on macOS, Windows and Linux; only macOS has been tried by hand so far. See [PLAN.md](PLAN.md) and [DECISIONS.md](DECISIONS.md).
 
@@ -90,7 +88,7 @@ The first start downloads Electron.
 
 GitHub runs the tests on macOS, Linux and Windows for every push. Pushing a tag such as `v0.1.0` builds every installer and puts them in a draft release, which a person checks and publishes.
 
-The README's pictures come from `node apps/desktop/e2e/showcase/shots.mjs` (on a Mac, after `npm run build`): the real app, with stand-in agents giving the demo answers in `apps/desktop/e2e/showcase/demo.json`.
+The README's pictures come from `node apps/desktop/e2e/showcase/shots.mjs` (on a Mac, after `npm run build`): the real app, with stand-in agents giving the demo answers in `apps/desktop/e2e/showcase/demo.json`. The video and the GIF come from `record.mjs` and then `video.mjs` in the same folder (needs ffmpeg and Chrome).
 
 ## Layout
 
