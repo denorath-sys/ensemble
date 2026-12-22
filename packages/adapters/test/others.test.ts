@@ -7,6 +7,7 @@ import { createAdapters, type AgentEvent, type AgentRun } from '../src'
 import { isAllowed, OPENCODE, parseTool } from '../src/acp'
 import { parseLimits } from '../src/codex'
 import { capture } from '../src/process'
+import { shownPath } from '../src/run'
 import { canConfine, confine } from '../src/sandbox'
 
 const [, codex, agy, opencode] = createAdapters(dirname(fileURLToPath(import.meta.url))) as Required<ReturnType<typeof createAdapters>>
@@ -189,6 +190,13 @@ describe('attached files and live text', () => {
       expect(typed.every((text, n) => n === 0 || text.startsWith(typed[n - 1]!.trimEnd()))).toBe(true)
       expect(typed.at(-1)).toEqual(answer)
     }
+  })
+
+  it('calls attached files by their name, and shows where any other file outside the work folder is', () => {
+    expect(shownPath('/w/art/a.png', '/w')).toBe(join('art', 'a.png'))
+    expect(shownPath('/w/..a.png', '/w')).toBe('..a.png')
+    expect(shownPath('/data/given/1/a.png', '/data/w', ['/data/given/1'])).toBe('a.png')
+    expect(shownPath('/etc/hosts', '/data/w', ['/data/given/1'])).toBe('/etc/hosts')
   })
 
   it('opens attached files for reading only', () => {

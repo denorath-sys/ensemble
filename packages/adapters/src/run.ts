@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { basename, isAbsolute, relative } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 import { Channel, killTree, spawnCli } from './process'
@@ -6,6 +7,13 @@ import type { AgentEvent, AgentRun, RunResult } from './types'
 
 export function lines(stream: Readable, onLine: (line: string) => void): void {
   createInterface({ input: stream }).on('line', onLine)
+}
+
+/** A file as the user knows it: by its name when they attached it, by its whole path when it is outside the work folder. */
+export function shownPath(path: string, workdir: string, readDirs: string[] = []): string {
+  const outside = (dir: string) => { const rest = relative(dir, path); return isAbsolute(rest) || /^\.\.([\\/]|$)/.test(rest) }
+  if (!isAbsolute(path) || !outside(workdir)) return relative(workdir, path) || path
+  return readDirs.some((dir) => !outside(dir)) ? basename(path) : path
 }
 
 /** What all runs share: one process, an event stream, and exactly one closing event. */

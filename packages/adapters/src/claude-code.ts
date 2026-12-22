@@ -1,7 +1,6 @@
-import { relative } from 'node:path'
 import { Cli } from './cli'
 import { isObject, number, object, oneLine, text, type Json } from './json'
-import { CliRun, lines } from './run'
+import { CliRun, lines, shownPath } from './run'
 import { describeTeamTool, TEAM, TEAM_TOKEN } from './team'
 import type { AgentAdapter, AgentEvent, AgentRun, RunResult, SetupStatus, SignIn, StartOptions, UsageLimit } from './types'
 
@@ -100,6 +99,7 @@ export function buildArgs(o: StartOptions): string[] {
 
 class ClaudeRun extends CliRun {
   private readonly workdir: string
+  private readonly readDirs: string[]
   private readonly onUsage: (usage: UsageLimit[]) => void
   /** The message being written, as far as it has come. */
   private typing = ''
@@ -107,6 +107,7 @@ class ClaudeRun extends CliRun {
   constructor(file: string, options: StartOptions, onUsage: (usage: UsageLimit[]) => void) {
     super('Claude Code', file, buildArgs(options), options.workdir, options.team && { [TEAM_TOKEN]: options.team.token })
     this.workdir = options.workdir
+    this.readDirs = options.readDirs ?? []
     this.onUsage = onUsage
     lines(this.child.stdout, (line) => this.read(line))
     void this.send(options.prompt)
@@ -128,7 +129,7 @@ class ClaudeRun extends CliRun {
       if (this.typing.trim()) this.events.push({ type: 'typing', text: this.typing })
       return
     }
-    const parsed = parseMessage(message, this.workdir)
+    const parsed = parseMessage(message, this.workdir, this.readDirs)
     for (const event of parsed.events) this.events.push(event)
     if (parsed.usage?.length) this.onUsage(parsed.usage)
     if (parsed.result) {
@@ -151,7 +152,7 @@ export function parsePiece(m: unknown): 'new' | { text: string } | null {
 interface Parsed { events: AgentEvent[]; usage?: UsageLimit[]; result?: RunResult; queued?: boolean }
 
 /** Turns one line of the CLI's output into Ensemble events. Unknown lines are ignored. */
-export function parseMessage(m: unknown, workdir: string): Parsed {
+export function parseMessage(m: unknown, workdir: string, readDirs: string[] = []): Parsed {
   if (!isObject(m)) return { events: [] }
   const content = isObject(m.message) && Array.isArray(m.message.content) ? m.message.content.filter(isObject) : []
 
@@ -168,7 +169,7 @@ export function parseMessage(m: unknown, workdir: string): Parsed {
       if (said) events.push({ type: 'text', text: said })
       if (block.type === 'tool_use') {
         const name = String(block.name)
-        events.push({ type: 'tool', id: String(block.id), name, summary: describeTool(name, isObject(block.input) ? block.input : {}, workdir) })
+        events.push({ type: 'tool', id: String(block.id), name, summary: describeTool(name, isObject(block.input) ? block.input : {}, workdir, readDirs) })
       }
     }
     return { events }
@@ -213,9 +214,9 @@ function parseWindows(windows: Json): UsageLimit[] {
 }
 
 /** A short line for people who do not read code. */
-function describeTool(name: string, input: Json, workdir: string): string {
+function describeTool(name: string, input: Json, workdir: string, readDirs: string[]): string {
   const path = text(input.file_path) ?? text(input.notebook_path)
-  const file = path ? relative(workdir, path) || path : 'a file'
+  const file = path ? shownPath(path, workdir, readDirs) : 'a file'
   if (name.startsWith(`mcp__${TEAM}__`)) return describeTeamTool(name.slice(`mcp__${TEAM}__`.length), input)
   switch (name) {
     case 'Read': return `Reading ${file}`

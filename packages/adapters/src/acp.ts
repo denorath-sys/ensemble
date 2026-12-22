@@ -6,7 +6,7 @@ import type { InstalledAgent } from './catalog'
 import { Cli } from './cli'
 import { isObject, list, number, object, oneLine, text, type Json } from './json'
 import { Rpc, RpcError } from './rpc'
-import { CliRun } from './run'
+import { CliRun, shownPath } from './run'
 import { canConfine, confine } from './sandbox'
 import { describeTeamTool, TEAM } from './team'
 import type { AgentAdapter, AgentEvent, AgentRun, SetupStatus, SignIn, StartOptions, UsageLimit } from './types'
@@ -279,7 +279,7 @@ class AcpRun extends CliRun {
     }
     if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return
     this.flush()
-    for (const event of parseTool(update, this.shown, this.options.workdir)) this.events.push(event)
+    for (const event of parseTool(update, this.shown, this.options.workdir, this.options.readDirs)) this.events.push(event)
   }
 
   /** Text arrives in small pieces. It is complete once the agent moves on to something else. */
@@ -352,7 +352,7 @@ function isInside(path: string, workdir: string): boolean {
 }
 
 /** A call is shown once its details are known: the first message about it is often empty. */
-export function parseTool(update: Json, shown: Set<string>, workdir: string): AgentEvent[] {
+export function parseTool(update: Json, shown: Set<string>, workdir: string, readDirs: string[] = []): AgentEvent[] {
   const id = String(update.toolCallId)
   const { status } = update
   const ended = status === 'completed' || status === 'failed'
@@ -360,7 +360,7 @@ export function parseTool(update: Json, shown: Set<string>, workdir: string): Ag
   if (!shown.has(id) && status !== 'pending' && (update.kind || update.title)) {
     if (isPlumbing(update)) return []
     shown.add(id)
-    if (update.kind !== 'think') events.push({ type: 'tool', id, name: text(update.kind) ?? 'other', summary: describe(update, workdir) })
+    if (update.kind !== 'think') events.push({ type: 'tool', id, name: text(update.kind) ?? 'other', summary: describe(update, workdir, readDirs) })
   }
   if (ended && shown.has(id)) events.push({ type: 'tool_result', id, ok: status === 'completed' })
   return events
@@ -380,11 +380,11 @@ function teamTool(update: Json): string | null {
   return describeTeamTool(used[1]!, to ? { to: to[2] } : {})
 }
 
-function describe(update: Json, workdir: string): string {
+function describe(update: Json, workdir: string, readDirs: string[]): string {
   const team = teamTool(update)
   if (team) return team
   const path = text(list(update.locations)[0]?.path)
-  const file = path ? relative(workdir, path) || 'the folder' : null
+  const file = path ? (relative(workdir, path) ? shownPath(path, workdir, readDirs) : 'the folder') : null
   const title = oneLine(text(update.title) ?? 'a tool')
   switch (update.kind) {
     case 'read': return `Reading ${file ?? title}`

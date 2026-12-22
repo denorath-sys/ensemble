@@ -91,6 +91,33 @@ it('tells an agent what it missed', async () => {
   ].join('\n'))
 })
 
+it('reminds an agent of its answer that was stopped halfway', async () => {
+  const chat = await chats.create({ with: ['claude-code'] })
+  const claude = adapters.find((a) => a.id === 'claude-code')!
+  const prompts: string[] = []
+  const start = claude.start.bind(claude)
+  const spy = vi.spyOn(claude, 'start').mockImplementation((o) => { prompts.push(o.prompt); return start(o) })
+  vi.stubEnv('FAKE_TYPE_MS', '100')
+  let typed = ''
+  chats = new Chats({ db, projects, adapters, chatRoot: join(dir, 'chats'), onChange: () => {}, onTyping: (_, text) => { typed = text } })
+  chats.send({ chatId: chat.id, text: `TALK ${'one two three '.repeat(200)}`, with: ['claude-code'] })
+  await vi.waitFor(() => expect(typed).toContain('three'), { timeout: process.platform === 'win32' ? 60_000 : 8000, interval: 5 })
+  chats.stop(chat.id)
+  const [, , half] = answers(await answered(chat.id, 1))[0]!
+  expect(half).toMatch(/^First, Claude says: one two three/)
+  vi.unstubAllEnvs()
+
+  chats.send({ chatId: chat.id, text: 'TALK go on', with: ['claude-code'] })
+  await answered(chat.id, 2)
+  expect(prompts[1]).toMatch(/^Earlier in this conversation:\n\nUser: TALK one/)
+  expect(prompts[1]).toContain(`\n\nYou (stopped before the end; the user saw only this part): ${half}\n\nNow the user says:\nTALK go on`)
+  // Once it has finished an answer, it is not told again.
+  chats.send({ chatId: chat.id, text: 'TALK more', with: ['claude-code'] })
+  await answered(chat.id, 3)
+  expect(prompts[2]).toBe('TALK more')
+  spy.mockRestore()
+})
+
 it('reads a project without changing it', async () => {
   const project = await projects.create({ name: 'Harbour', goal: 'A harbour game', parentDir: dir, approvalLevel: 'auto' })
   const chat = await chats.create({ projectId: project.id, with: ['codex'] })

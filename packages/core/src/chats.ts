@@ -37,6 +37,7 @@ const CATCH_UP_MESSAGES = 20
 const CATCH_UP_LENGTH = 2000
 const QUIET_LIMIT = 10 * 60_000
 const INTERRUPTED = 'Ensemble was closed while this was being answered.'
+const STOPPED = 'Stopped.'
 
 /**
  * Conversations with one or more agents. They read and search, and change nothing:
@@ -168,7 +169,7 @@ export class Chats {
     if (!ready) throw new UserError(`${adapter.name} is not connected. Connect it on the Agents page.`)
     const session = this.o.db.prepare('SELECT external_id, seen_id FROM chat_agents WHERE chat_id = ? AND adapter = ?')
       .get(chat.id, adapterId) as { external_id: string | null; seen_id: number } | undefined
-    if (job.stopped) return this.finish(answer, 'stopped', 'Stopped.')
+    if (job.stopped) return this.finish(answer, 'stopped', STOPPED)
 
     const given = [...(this.o.attachments?.ofChat(chat.id) ?? [])].map(([message, files]) => ({ message, files: files.map((f) => ({ path: this.o.attachments!.find(f.id)!, kind: f.kind })) }))
     const run = await adapter.start({
@@ -190,7 +191,7 @@ export class Chats {
     }
     const stopped = job.stopped && result.outcome !== 'ok'
     this.finish(answer, stopped ? 'stopped' : result.outcome === 'ok' ? 'done' : 'failed',
-      stopped ? this.textOf(answer) || 'Stopped.' : result.message)
+      stopped ? this.textOf(answer) || STOPPED : result.message)
   }
 
   private async follow(chat: ChatRow, adapterId: string, answer: number, run: AgentRun): Promise<RunResult> {
@@ -223,16 +224,26 @@ export class Chats {
     return result ?? { outcome: 'failed', message: 'The agent ended without an answer.', inputTokens: null, outputTokens: null }
   }
 
-  /** The new message, with what was said since this agent last took part. */
+  /**
+   * The new message, with what was said since this agent last finished an answer. Of an answer that was stopped, that is the
+   * part the user can still read: the agent's own session does not keep it.
+   */
   private promptFor(chatId: string, adapterId: string, question: number, seenId: number): string {
     const message = this.said(chatId, question, this.textOf(question))
     const missed = (this.o.db.prepare(`
       SELECT * FROM chat_messages
-      WHERE chat_id = ? AND id > ? AND id < ? AND status = 'done' AND (adapter IS NULL OR adapter != ?)
-      ORDER BY id DESC LIMIT ?`).all(chatId, seenId, question, adapterId, CATCH_UP_MESSAGES) as unknown as MessageRow[]).reverse()
+      WHERE chat_id = ? AND id > ? AND id < ?
+        AND ((status = 'done' AND (adapter IS NULL OR adapter != ?)) OR (status = 'stopped' AND text NOT IN (?, ?)))
+      ORDER BY id DESC LIMIT ?`).all(chatId, seenId, question, adapterId, STOPPED, INTERRUPTED, CATCH_UP_MESSAGES) as unknown as MessageRow[]).reverse()
     if (missed.length === 0) return message
-    const said = missed.map((m) => `${m.adapter ? this.nameOf(m.adapter) : 'User'}: ${this.said(chatId, m.id, cut(m.text))}`).join('\n\n')
-    return `Earlier in this conversation, which you did not take part in:\n\n${said}\n\nNow the user says:\n${message}`
+    const who = (m: MessageRow) => {
+      const name = m.adapter === null ? 'User' : m.adapter === adapterId ? 'You' : this.nameOf(m.adapter)
+      return m.status === 'stopped' ? `${name} (stopped before the end; the user saw only this part)` : name
+    }
+    const said = missed.map((m) => `${who(m)}: ${this.said(chatId, m.id, cut(m.text))}`).join('\n\n')
+    // Whether it was asked anything in that time, even if its answer was stopped before the first word.
+    const tookPart = this.o.db.prepare('SELECT 1 FROM chat_messages WHERE chat_id = ? AND id > ? AND id < ? AND adapter = ?').get(chatId, seenId, question, adapterId)
+    return `Earlier in this conversation${tookPart ? '' : ', which you did not take part in'}:\n\n${said}\n\nNow the user says:\n${message}`
   }
 
   /** A message together with the files the user gave with it. */

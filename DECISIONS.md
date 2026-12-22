@@ -278,6 +278,7 @@ Checked against LM Studio 0.4.13 and OpenCode 2.6.7 on a Mac with an M1 and 16 G
 - **For a task they are put in `.ensemble/` in the agent's own copy of the project**, which git is told to ignore, so they never end up in the project by themselves. Reading them from Ensemble's data folder failed in a real run: that path has a space on macOS, and Gemma 4 E4B left out the quotes in `cp`. For the same reason their names have no spaces. Everyone who works on a part of the request gets the files.
 - **In a chat they are read where they are**, because a chat may not write to the project folder: `--add-dir` for Claude Code, `additionalDirectories` for ACP agents. Codex may read everywhere anyway.
 - **Codex and ACP agents also get the pictures in the message.** Claude Code opens them itself, and makes large ones smaller.
+- **An answer that was stopped is told to the agent again** with the next message, as far as the user could read it. Claude Code's own session does not keep it: asked about its half-written story, it said it had not written one.
 - **Previews have an address of their own**, `preview://<project id>/`. A page there is a stranger to the app's window, has its own storage, and cannot leave for another address, download anything, or use the camera or microphone. It may load things from the internet, as in a browser. Hidden files and files that usually hold secrets are never served, also not through links.
 - **"What changed" compares each checkpoint of the request with the one before it**, so changes by others in between are left out.
 - **Notifications** are for finished or stuck requests, questions, steps that wait for an OK, and answers. Only while Ensemble's window is not in front, and they can be turned off in Settings. The dock icon bounces (on Windows and Linux the taskbar flashes) as well, because macOS shows no notifications of unsigned apps.
@@ -286,6 +287,7 @@ Checked against LM Studio 0.4.13 and OpenCode 2.6.7 on a Mac with an M1 and 16 G
 
 - OpenCode 2.6.7 with Gemma 4 E4B described an attached picture and read an attached note, with live text.
 - Claude Code 2.1.353 and Codex 0.179.0, the real programs with a pretend model service on this computer: live text, reading an attached picture, and the picture in the message.
+- The app with the real Claude Code and a Claude plan, seven short messages: it described an attached picture, read an attached note, remembered both, was stopped halfway and then knew where its story broke off. First words came after 1 to 4 seconds.
 - The app test tries to get out of the preview, and leaves a page in an endless loop: the app keeps working.
 
 ### Known gaps
