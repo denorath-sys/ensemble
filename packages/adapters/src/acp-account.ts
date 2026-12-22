@@ -26,7 +26,7 @@ const CHECK_TIME = 30_000
 const HELLO = {
   protocolVersion: 1,
   clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } },
-  clientInfo: { name: 'ensemble', title: 'Ensemble', version: '0.1.0' }
+  clientInfo: { name: 'ensemble', title: 'Ensemble', version: '0.1.1' }
 }
 
 /** Starts the agent, asks whether it can work, and ends it again. Nothing is sent to a model. */

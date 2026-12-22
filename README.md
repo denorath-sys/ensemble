@@ -19,14 +19,14 @@ A desktop app that lets one person run several AI coding agents together on one 
 ## What it does
 
 - **A team from different providers.** Claude Code, Codex, Antigravity, OpenCode, and more from the public ACP catalogue, each running with its own sign-in and its own plan. Ensemble never sees or copies your passwords or tokens.
-- **Models on your own computer.** A model in LM Studio or Ollama can join the team next to Claude Code or Codex. It needs no account and no plan, and what it works on is not sent to a model provider. (New since v0.1.0, in the next release.)
+- **Models on your own computer.** A model in LM Studio or Ollama can join the team next to Claude Code or Codex. It needs no account and no plan, and what it works on is not sent to a model provider.
 - **One sentence to a manager.** It splits up the work, hands the parts to the others, asks you about big choices, and checks the result.
 - **Agents that work at the same time** and message each other or hand tasks on. You see every step, and can stop or continue any of them.
 - **Every step is a checkpoint** you can go back to. Nothing is lost.
 - **Just talk.** Ask one agent, or several at once and compare their answers side by side. Nothing on your computer is changed.
-- **See the result in the app.** A page the team made runs right next to the conversation, pictures and sounds show there too, and you can read what changed. (Next release.)
-- **Give pictures and files along**, such as a screenshot of something you like: choose, drop or paste them. (Next release.)
-- **Answers appear while they are written**, and a notification tells you when work is done or an agent has a question. (Next release.)
+- **See the result in the app.** A page the team made runs right next to the conversation, pictures and sounds show there too, and you can read what changed.
+- **Give pictures and files along**, such as a screenshot of something you like: choose, drop or paste them.
+- **Answers appear while they are written**, and a notification tells you when work is done or an agent has a question.
 - **How much of each plan is left**, right next to each agent.
 - **Paid tools** such as ElevenLabs for sounds and voices, with your own account, each use only with your OK.
 

@@ -9,7 +9,7 @@ import type { AgentAdapter, AgentEvent, AgentRun, SetupStatus, SignIn, StartOpti
 
 // Checked against codex-cli 0.179.0: its generated protocol types, and real signed-out output.
 
-const CLIENT = { clientInfo: { name: 'ensemble', title: 'Ensemble', version: '0.1.0' } }
+const CLIENT = { clientInfo: { name: 'ensemble', title: 'Ensemble', version: '0.1.1' } }
 
 export class CodexAdapter implements AgentAdapter {
   readonly id = 'codex'

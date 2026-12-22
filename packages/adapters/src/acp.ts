@@ -215,7 +215,7 @@ class AcpRun extends CliRun {
     const hello = await this.rpc.call('initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: 'ensemble', title: 'Ensemble', version: '0.1.0' }
+      clientInfo: { name: 'ensemble', title: 'Ensemble', version: '0.1.1' }
     })
     const can = object(hello.agentCapabilities)
     const canJoin = object(can.mcpCapabilities).http === true

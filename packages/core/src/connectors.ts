@@ -407,7 +407,7 @@ export class Connectors {
 
   private async connect(preset: ConnectorPreset): Promise<Live> {
     const way = this.way(preset)
-    const client = new Client({ name: 'ensemble', version: '0.1.0' })
+    const client = new Client({ name: 'ensemble', version: '0.1.1' })
     const forget = () => {
       this.live.delete(preset.id)
       this.ready.delete(preset.id)

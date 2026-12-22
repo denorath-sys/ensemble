@@ -1,7 +1,7 @@
 {
   "name": "@ensemble/core",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "exports": {
@@ -9,8 +9,8 @@
     "./types": "./src/types.ts"
   },
   "dependencies": {
-    "@ensemble/adapters": "0.1.0",
-    "@ensemble/mcp-server": "0.1.0",
+    "@ensemble/adapters": "0.1.1",
+    "@ensemble/mcp-server": "0.1.1",
     "@modelcontextprotocol/client": "^2.6.0"
   }
 }

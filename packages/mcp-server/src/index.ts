@@ -119,7 +119,7 @@ export class TeamServer<Who> {
   }
 
   private async serverFor(who: Who, offer: Offer): Promise<McpServer> {
-    const server = new McpServer({ name: 'ensemble', version: '0.1.0' }, { instructions: ABOUT })
+    const server = new McpServer({ name: 'ensemble', version: '0.1.1' }, { instructions: ABOUT })
     for (const tool of offer.tools ? await this.tools.extraTools(who).catch(() => []) : []) {
       server.registerTool(tool.name, {
         description: tool.description,
