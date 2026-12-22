@@ -11,7 +11,7 @@ export interface AgentSetup extends SetupStatus {
   note: string | null
   usage: UsageLimit[]
   /** Work going on in the background for this agent. */
-  busy: 'installing' | 'signing_in' | null
+  busy: 'installing' | 'signing_in' | 'connecting' | null
   problem: string | null
 }
 
@@ -51,6 +51,9 @@ export interface EnsembleApi {
   getSetups(recheck?: boolean): Promise<AgentSetup[]>
   installAgent(id: string): Promise<void>
   signIn(id: string): Promise<void>
+  /** Takes the step an agent's setup asks for, such as turning on a server on this computer. */
+  connectAgent(id: string): Promise<void>
+  chooseModel(id: string, model: string): Promise<void>
   reopenSignIn(id: string): Promise<void>
   cancelSignIn(id: string): Promise<void>
   getCatalog(refresh?: boolean): Promise<CatalogView>
@@ -84,7 +87,7 @@ export const API_METHODS = [
   'forgetProject', 'revealProject', 'defaultParentDir', 'chooseFolder',
   'getTeam', 'addAgent', 'removeAgent', 'startTask', 'continueTask', 'stopTask', 'cancelTask',
   'answerQuestion', 'goBack',
-  'getSetups', 'installAgent', 'signIn', 'reopenSignIn', 'cancelSignIn',
+  'getSetups', 'installAgent', 'connectAgent', 'chooseModel', 'signIn', 'reopenSignIn', 'cancelSignIn',
   'getCatalog', 'installFromCatalog', 'getEstimates',
   'getConnectors', 'setConnectorKey', 'removeConnectorKey', 'setConnectorAsk', 'installConnectorProgram', 'openLink',
   'signInConnector', 'cancelConnectorSignIn', 'signOutConnector',

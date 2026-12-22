@@ -19,6 +19,7 @@ A desktop app that lets one person run several AI coding agents together on one 
 ## What it does
 
 - **A team from different providers.** Claude Code, Codex, Antigravity, OpenCode, and more from the public ACP catalogue, each running with its own sign-in and its own plan. Ensemble never sees or copies your passwords or tokens.
+- **Models on your own computer.** A model in LM Studio or Ollama can join the team next to Claude Code or Codex. It needs no account and no plan, and what it works on is not sent to a model provider. (New since v0.1.0, in the next release.)
 - **One sentence to a manager.** It splits up the work, hands the parts to the others, asks you about big choices, and checks the result.
 - **Agents that work at the same time** and message each other or hand tasks on. You see every step, and can stop or continue any of them.
 - **Every step is a checkpoint** you can go back to. Nothing is lost.
@@ -76,6 +77,8 @@ npm start
 The first start downloads Electron.
 
 ## Develop
+
+The app's test for local models uses a stand-in for LM Studio, so neither LM Studio nor a model is needed.
 
 | Command | Does |
 |---|---|

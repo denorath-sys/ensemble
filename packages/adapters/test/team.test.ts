@@ -8,11 +8,16 @@ import { createAdapters, type AgentEvent } from '../src'
 import { isAllowed, parseTool } from '../src/acp'
 import { buildArgs } from '../src/claude-code'
 import { parseItem } from '../src/codex'
+// @ts-expect-error Plain JavaScript, also used by the app tests.
+import { startLmStudio } from './fake-local.mjs'
 
 const adapters = createAdapters(fileURLToPath(new URL('.', import.meta.url)))
 let workdir: string
 let server: TeamServer<string>
-beforeEach(() => {
+let studio: { url: string; close(): void }
+beforeEach(async () => {
+  studio = await startLmStudio() // For the local model.
+  process.env.FAKE_LM_STUDIO = studio.url
   workdir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ensemble-team-')))
   writeFileSync(join(workdir, 'agy-signed-in'), '') // Read by the stand-in.
   server = new TeamServer<string>({
@@ -21,7 +26,7 @@ beforeEach(() => {
     extraTools: async () => [], useTool: async () => ''
   })
 })
-afterEach(async () => { await server.close(); rmSync(workdir, { recursive: true, force: true }) })
+afterEach(async () => { studio.close(); delete process.env.FAKE_LM_STUDIO; await server.close(); rmSync(workdir, { recursive: true, force: true }) })
 
 it.each(adapters.map((a) => [a.name, a] as const))('%s reaches the team with its own key', async (name, adapter) => {
   const run = await adapter.start({

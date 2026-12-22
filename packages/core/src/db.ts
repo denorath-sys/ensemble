@@ -186,8 +186,19 @@ export const MIGRATIONS: readonly string[] = [
     created_at INTEGER NOT NULL
   ) STRICT;
   CREATE INDEX chat_messages_by_chat ON chat_messages(chat_id, id);
-  `
+  `,
+  // Small choices of the user, such as which local model to use.
+  'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;'
 ]
+
+export function readSetting(db: DatabaseSync, key: string): string | null {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
+  return row?.value ?? null
+}
+
+export function saveSetting(db: DatabaseSync, key: string, value: string): void {
+  db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT DO UPDATE SET value = excluded.value').run(key, value)
+}
 
 export function openDatabase(file: string): DatabaseSync {
   const db = new DatabaseSync(file)

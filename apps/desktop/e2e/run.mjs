@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 // Electron fetches its program on first use. Do it once here, not in every test at the same time.
 createRequire(import.meta.url)('electron')
 
-const names = process.argv.length > 2 ? process.argv.slice(2) : ['projects', 'agent', 'team', 'manager', 'extras', 'chat']
+const names = process.argv.length > 2 ? process.argv.slice(2) : ['projects', 'agent', 'team', 'manager', 'extras', 'chat', 'local']
 const codes = await Promise.all(names.map((name) => new Promise((resolve) => {
   spawn(process.execPath, [fileURLToPath(new URL(`./${name}.e2e.mjs`, import.meta.url))], { stdio: 'inherit' }).on('exit', resolve)
 })))

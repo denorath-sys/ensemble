@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { capture, catalogAdapters, createAdapters, findProgram } from '@ensemble/adapters'
-import { Chats, Connectors, ELEVENLABS, openDatabase, ProjectStore, TaskRunner, UserError, type ConnectorPreset } from '@ensemble/core'
+import { Chats, Connectors, ELEVENLABS, openDatabase, ProjectStore, readSetting, saveSetting, TaskRunner, UserError, type ConnectorPreset } from '@ensemble/core'
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron'
 import { API_METHODS, CHANGED, type EnsembleApi, type Reply } from '../api'
 import { APP_ORIGIN, registerAppScheme, serveApp } from './app-protocol'
@@ -85,6 +85,8 @@ function createApi({ store, runner, chats, setups, catalog, connectors }: Parts)
     },
     getSetups: (recheck) => setups.list(recheck),
     installAgent: (id) => setups.install(id),
+    connectAgent: (id) => setups.connect(id),
+    chooseModel: (id, model) => setups.chooseModel(id, model),
     signIn: (id) => setups.signIn(id),
     reopenSignIn: (id) => setups.reopenSignIn(id),
     cancelSignIn: async (id) => setups.cancelSignIn(id),
@@ -171,7 +173,7 @@ function quitSafely(runner: TaskRunner, chats: Chats, setups: Setups, connectors
       }
       setups.cancelAll()
       await Promise.all([runner.shutdown(), chats.shutdown()])
-      await connectors.close()
+      await Promise.all([connectors.close(), setups.close()])
       state = 'closed'
       // Not right away: a quit requested while this event is still running is lost.
       setImmediate(() => app.quit())
@@ -236,7 +238,9 @@ if (!app.requestSingleInstanceLock()) {
         onInstalled: (adapter) => { adapters.push(adapter); setups.add(adapter) }
       })
       adapters.push(...catalogAdapters(catalog.agentsDir, adapters.map((a) => a.id)))
-      const setups = new Setups(adapters, () => changed('setup'))
+      const setups = new Setups(adapters, () => changed('setup'), {
+        read: (id) => readSetting(db, `model:${id}`), save: (id, model) => saveSetting(db, `model:${id}`, model)
+      })
       const connectors = new Connectors({
         db, secrets: new KeychainSecrets(join(dataDir, 'keys.json')),
         presets: connectorPresets(test('ENSEMBLE_FAKE_CONNECTOR'), test('ENSEMBLE_FAKE_HOSTED')),

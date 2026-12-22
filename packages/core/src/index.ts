@@ -1,5 +1,5 @@
 export * from './types'
-export { openDatabase } from './db'
+export { openDatabase, readSetting, saveSetting } from './db'
 export { ProjectStore } from './projects'
 export type { OAuthApp } from './oauth'
 export { Connectors, ELEVENLABS, type ConnectorPreset, type Secrets } from './connectors'

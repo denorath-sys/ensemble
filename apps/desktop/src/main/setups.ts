@@ -5,13 +5,19 @@ import type { AgentSetup } from '../api'
 
 const NOT_INSTALLED: SetupStatus = { installed: false, version: null, signedIn: false, billing: null }
 
+/** Which model the user chose, where an agent leaves that to the user. */
+export interface ModelChoices { read(id: string): string | null; save(id: string, model: string): void }
+
 /** Keeps track of which agents are installed and signed in, and runs their own setup commands. */
 export class Setups {
   private readonly items: Map<string, { adapter: AgentAdapter; setup: AgentSetup; checked: boolean; signIn: SignIn | null }>
   private readonly onChange: () => void
+  private readonly choices: ModelChoices
 
-  constructor(adapters: AgentAdapter[], onChange: () => void) {
+  constructor(adapters: AgentAdapter[], onChange: () => void, choices: ModelChoices) {
     this.onChange = onChange
+    this.choices = choices
+    for (const adapter of adapters) adapter.chooseModel?.(choices.read(adapter.id))
     this.items = new Map(adapters.map((adapter) => [adapter.id, {
       adapter, checked: false, signIn: null,
       setup: { ...NOT_INSTALLED, id: adapter.id, name: adapter.name, note: adapter.note, usage: [], busy: null, problem: null }
@@ -29,6 +35,7 @@ export class Setups {
 
   async list(recheck = false): Promise<AgentSetup[]> {
     await Promise.all([...this.items].map(([id, item]) => (recheck || !item.checked) && !item.setup.busy ? this.check(id) : null))
+    if (recheck) this.onChange()
     return [...this.items.values()].map((i) => i.setup)
   }
 
@@ -52,8 +59,36 @@ export class Setups {
       console.error('Install failed', error)
       this.update(id, { problem: `${adapter.name} could not be installed. Check your internet connection and try again.` })
     }
-    await this.check(id)
+    // Two agents can share a program, so the others are looked at again too.
+    await Promise.all([...this.items].map(([other, item]) => (other === id || !item.setup.busy ? this.check(other) : null)))
     this.update(id, { busy: null })
+  }
+
+  async connect(id: string): Promise<void> {
+    const { adapter, setup } = this.item(id)
+    if (setup.busy || !adapter.connect) return
+    this.update(id, { busy: 'connecting', problem: null })
+    let problem: string | null = null
+    await adapter.connect().catch((error) => {
+      console.error('Connecting failed', error)
+      problem = 'That did not work. Open the program yourself and try again.'
+    })
+    await this.check(id)
+    this.update(id, { busy: null, problem })
+  }
+
+  async chooseModel(id: string, model: string): Promise<void> {
+    const { adapter, setup } = this.item(id)
+    if (!adapter.chooseModel || !setup.models?.some((m) => m.id === model)) throw new UserError('This model is not there any more.')
+    this.choices.save(id, model)
+    adapter.chooseModel(model)
+    await this.check(id)
+    this.onChange()
+  }
+
+  /** The app is quitting. */
+  async close(): Promise<void> {
+    await Promise.all([...this.items.values()].map(({ adapter }) => adapter.close?.().catch((error) => { console.error('Closing failed', error) })))
   }
 
   /** Returns once the sign-in page is open. The result arrives through onChange. */
@@ -100,7 +135,7 @@ export class Setups {
     const item = this.item(id)
     const status = await item.adapter.status().catch((error) => {
       console.error('Status check failed', error)
-      return NOT_INSTALLED
+      return { ...NOT_INSTALLED, need: null }
     })
     item.checked = true
     item.setup = { ...item.setup, ...status }

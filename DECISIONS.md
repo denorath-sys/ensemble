@@ -243,3 +243,30 @@ Checked against electron-builder 26.18.0, reading its own settings schema.
 - An AppImage on Ubuntu 24.04 and later may need `--no-sandbox`, because of how that system limits Chromium's sandbox. Not tried.
 - Windows and Linux have not been tried by a person.
 - Mac signing waits for a Developer ID Application certificate and notarization credentials on this Mac (the user has an Apple developer account). Windows signing: SignPath Foundation, free for open source, is the likely way; not applied for yet.
+
+## Local models (2026-12-22)
+
+Checked against LM Studio 0.4.13 and OpenCode 2.6.7 on a Mac with an M1 and 16 GB. Ollama was checked against its documentation and a stand-in only.
+
+- **One agent, "Local model"**, for LM Studio and Ollama. OpenCode does the agent's part (files, commands, the team's tools) and the model runs in the user's own app. Ensemble talks to both apps through their local HTTP servers at the default addresses.
+- **OpenCode may use nothing but the chosen model.** Its settings for the run deny every other provider and web search, hide the free models, and turn off sharing. The helper that writes titles used the local model too.
+- **OpenCode's public model list is not downloaded.** It was the one connection outside the computer (`models.opencode.ai`, 2 KB sent, 1 MB received). With `OPENCODE_DISABLE_MODELS_FETCH` a run made none. The agent can still open web pages when a task asks for it.
+- **Ollama's cloud models are left out**, by `remote_host`, `remote_model` and the `cloud` name ending.
+- **Ensemble turns on LM Studio's server** with LM Studio's own `lms server start`, bound to 127.0.0.1, and only when the user presses the button.
+- **The context length is 32,768 tokens**, at least 16,384. OpenCode's own instructions and tools take about 4,700. LM Studio's default of 4,096 would cut off the task. Ollama decides this itself, so Ensemble reads it back and says what to change.
+- **Ensemble closes only what it opened**: after 10 minutes without work, and when the app quits. A model the user opened is never closed or opened twice.
+- **A model that cannot use tools can talk but not work**, and the list says so.
+- **The suggested team gives the local model the Writer's place** next to a stronger agent. Alone, it gets every role.
+- The chosen model is kept in a new `settings` table (migration 9).
+
+### Checked
+
+- Claude Code as manager and Gemma 4 E4B as writer made a small café page together: Claude handed on the texts, Gemma read the project's rules and wrote `texts.md`, Claude checked it and built `index.html`. 3 minutes 43 seconds, most of it Gemma's.
+- Gemma 4 E2B and E4B each wrote a file on their own, in 20 to 62 seconds including opening the model.
+
+### Known gaps
+
+- LM Studio on another port, or with sign-in turned on for its server, is not found.
+- Ollama has not been tried with the real program, and nothing here has been tried by hand on Windows or Linux.
+- A local model has not been tried as a manager.
+

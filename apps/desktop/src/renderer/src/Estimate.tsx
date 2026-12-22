@@ -41,6 +41,7 @@ export function Estimate({ adapters, setups, estimates, connectors, forTeam }: P
 function describe(setup: AgentSetup | undefined, learned: Learned | undefined): string {
   if (setup?.billing === 'per_use') return 'bills per use, with the key it is set up with.'
   if (setup?.billing === 'free') return 'free models, no plan is used.'
+  if (setup?.billing === 'local') return 'runs on this computer, no plan is used.'
   const parts: string[] = []
   for (const limit of setup?.usage ?? []) {
     const per = learned?.perTask.find((p) => p.name === limit.name)

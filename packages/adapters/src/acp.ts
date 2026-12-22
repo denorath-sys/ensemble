@@ -259,7 +259,7 @@ class AcpRun extends CliRun {
     const current = text(option?.currentValue)
     if (!this.preset.chooseModel) return current
     const wanted = this.preset.chooseModel(list(option?.options).map((o) => String(o.value)))
-    if (!wanted) throw new Error(`${this.preset.name} offers no free model right now.`)
+    if (!wanted) throw new Error(`${this.preset.name} ${this.preset.id === 'opencode' ? 'offers no free model' : 'could not use the chosen model'} right now.`)
     if (wanted !== current) await this.rpc.call('session/set_config_option', { sessionId, configId: 'model', value: wanted })
     return wanted
   }

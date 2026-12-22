@@ -1,7 +1,7 @@
 const COLOURS = ['#1f6b55', '#3a5fa8', '#8a4f9e', '#b5662b', '#2f7f8f', '#9a4a5e', '#5b6b2a', '#6a5acd']
 const FIXED: Record<string, string> = {
   manager: COLOURS[0]!, coder: COLOURS[1]!, designer: COLOURS[2]!, 'sound designer': COLOURS[3]!, writer: COLOURS[4]!, tester: COLOURS[5]!, reviewer: COLOURS[6]!,
-  'claude-code': COLOURS[1]!, codex: COLOURS[2]!, antigravity: COLOURS[3]!, opencode: COLOURS[4]!
+  'claude-code': COLOURS[1]!, codex: COLOURS[2]!, antigravity: COLOURS[3]!, opencode: COLOURS[4]!, local: COLOURS[5]!
 }
 
 /** A round mark with a letter, in a colour that stays the same for the same name. */

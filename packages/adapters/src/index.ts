@@ -3,10 +3,11 @@ import { AcpAdapter, ANTIGRAVITY, catalogPreset, OPENCODE } from './acp'
 import { installedAgents } from './catalog'
 import { ClaudeCodeAdapter } from './claude-code'
 import { CodexAdapter } from './codex'
+import { LocalAdapter } from './local'
 import type { AgentAdapter } from './types'
 
 export * from './types'
-export { AcpAdapter, ANTIGRAVITY, catalogPreset, OPENCODE, ClaudeCodeAdapter, CodexAdapter }
+export { AcpAdapter, ANTIGRAVITY, catalogPreset, OPENCODE, ClaudeCodeAdapter, CodexAdapter, LocalAdapter }
 export { capture } from './process'
 export { findProgram, installAgent, installedAgents, NeedsProgram, readRegistry, REGISTRY_URL, type CatalogEntry, type InstalledAgent, type Verdict } from './catalog'
 
@@ -17,7 +18,12 @@ export function createAdapters(fakes?: string): AgentAdapter[] {
     new ClaudeCodeAdapter(fake('claude')),
     new CodexAdapter(fake('codex')),
     new AcpAdapter(ANTIGRAVITY, fake('agy')),
-    new AcpAdapter(OPENCODE, fake('opencode'))
+    new AcpAdapter(OPENCODE, fake('opencode')),
+    // Tests never look at the real LM Studio or Ollama on this computer. Nothing answers on port 9.
+    new LocalAdapter(fakes ? {
+      binary: fake('opencode'), lms: fake('lms'),
+      places: () => ({ lmStudio: process.env.FAKE_LM_STUDIO ?? 'http://127.0.0.1:9', ollama: process.env.FAKE_OLLAMA ?? 'http://127.0.0.1:9' })
+    } : {})
   ]
 }
 

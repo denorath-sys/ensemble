@@ -23,7 +23,23 @@ export interface SetupStatus {
   version: string | null
   signedIn: boolean
   /** 'plan' = the user's account with the provider. 'per_use' = an API key or cloud account that bills per use. */
-  billing: 'plan' | 'per_use' | 'free' | null
+  billing: 'plan' | 'per_use' | 'free' | 'local' | null
+  /** Set by agents that need something other than installing and signing in. */
+  need?: Need | null
+  /** Models the user can choose from, where that is up to the user. */
+  models?: { id: string; name: string }[]
+  /** The one it will use. */
+  model?: string | null
+}
+
+/** One step the user has to take before an agent can work. */
+export interface Need {
+  text: string
+  /** What Ensemble can do about it, with the words for the button. */
+  action: 'install' | 'connect' | null
+  label?: string
+  /** A page with the program to install. */
+  link: string | null
 }
 
 export interface UsageLimit {
@@ -76,6 +92,12 @@ export interface AgentAdapter {
   /** Runs the CLI's own sign-in command. Ensemble never sees the credentials. */
   signIn(): Promise<SignIn>
   start(options: StartOptions): Promise<AgentRun>
+  /** Takes the step its status asks for with 'connect'. */
+  connect?(): Promise<void>
+  /** Null means Ensemble picks one. */
+  chooseModel?(id: string | null): void
+  /** Called when the app quits. */
+  close?(): Promise<void>
   /** How much of the plan is used, where the CLI reports it. */
   usage?(): Promise<UsageLimit[]>
 }

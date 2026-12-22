@@ -7,6 +7,7 @@ const clock = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-di
 export function SetupCard({ setup, onError }: { setup: AgentSetup; onError: (message: string) => void }) {
   const run = (work: () => Promise<void>) => work().catch((e) => onError(messageOf(e)))
   const { id, name, busy } = setup
+  const need = setup.need ?? null
 
   return (
     <article className="setup" aria-label={`${name} setup`}>
@@ -15,7 +16,7 @@ export function SetupCard({ setup, onError }: { setup: AgentSetup; onError: (mes
         {setup.signedIn && !busy && <span className="ready">✓ Connected</span>}
       </div>
 
-      {busy === 'installing' && <p role="status">Installing {name}. This can take a few minutes.</p>}
+      {busy === 'installing' && <p role="status">Installing{need ? '' : ` ${name}`}. This can take a few minutes.</p>}
       {busy === 'signing_in' && (
         <>
           <p role="status">Finish signing in on the page that opened in your browser.</p>
@@ -26,14 +27,29 @@ export function SetupCard({ setup, onError }: { setup: AgentSetup; onError: (mes
         </>
       )}
 
-      {!busy && !setup.installed && (
+      {busy === 'connecting' && <p role="status">One moment…</p>}
+      {!busy && need && (
+        <>
+          {setup.note && <p className="hint">{setup.note}</p>}
+          <p>{need.text}</p>
+          <div className="row">
+            {need.action && (
+              <button className="primary" onClick={() => run(() => (need.action === 'install' ? api.installAgent(id) : api.connectAgent(id)))}>{need.label}</button>
+            )}
+            {need.link && <button className="primary" onClick={() => run(() => api.openLink(need.link!))}>Open its website</button>}
+            <button onClick={() => run(async () => { await api.getSetups(true) })}>Check again</button>
+          </div>
+        </>
+      )}
+
+      {!busy && !need && !setup.installed && (
         <>
           {setup.note && <p className="hint">{setup.note}</p>}
           <p>{name} is not on this computer yet. Ensemble runs its official installer.</p>
           <div className="row"><button className="primary" onClick={() => run(() => api.installAgent(id))}>Set up {name}</button></div>
         </>
       )}
-      {!busy && setup.installed && !setup.signedIn && (
+      {!busy && !need && setup.installed && !setup.signedIn && (
         <>
           {setup.note && <p className="hint">{setup.note}</p>}
           <p>{name} opens its own sign-in page. Ensemble never sees your password.</p>
@@ -43,8 +59,16 @@ export function SetupCard({ setup, onError }: { setup: AgentSetup; onError: (mes
       {!busy && setup.signedIn && (
         <p className={setup.billing === 'per_use' ? 'error' : 'hint'}>
           {setup.billing === 'per_use' ? `${name} is set up with an API key or cloud account. This bills per use.`
-            : setup.billing === 'free' ? setup.note : 'Uses your own plan.'}
+            : setup.billing === 'free' || setup.billing === 'local' ? setup.note : 'Uses your own plan.'}
         </p>
+      )}
+      {!busy && setup.signedIn && setup.models && setup.models.length > 0 && (
+        <label className="model">
+          <span>Model</span>
+          <select value={setup.model ?? ''} onChange={(e) => { const model = e.target.value; void run(() => api.chooseModel(id, model)) }}>
+            {setup.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+        </label>
       )}
       {!busy && setup.usage.map((u) => (
         <label className="usage" key={u.name}>
