@@ -94,10 +94,15 @@ export async function isIgnored(dir: string, file: string): Promise<boolean> {
 
 /** Ignores secret files for this computer only, without changing the user's own files. */
 export async function excludeSecrets(dir: string): Promise<void> {
+  await exclude(dir, EXCLUDE_HEADER, SECRET_PATTERNS)
+}
+
+/** Adds these patterns once, for the project and all its worktrees. */
+export async function exclude(dir: string, header: string, patterns: string[]): Promise<void> {
   const file = resolve(dir, await git(dir, 'rev-parse', '--git-path', 'info/exclude'))
-  if (existsSync(file) && (await readFile(file, 'utf8')).includes(EXCLUDE_HEADER)) return
+  if (existsSync(file) && (await readFile(file, 'utf8')).includes(header)) return
   await mkdir(dirname(file), { recursive: true })
-  await appendFile(file, `\n${EXCLUDE_HEADER}\n${SECRET_PATTERNS.join('\n')}\n`)
+  await appendFile(file, `\n${header}\n${patterns.join('\n')}\n`)
 }
 
 export async function hasChanges(dir: string): Promise<boolean> {

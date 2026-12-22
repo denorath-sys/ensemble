@@ -6,10 +6,12 @@ import type { AgentSetup } from '../../api'
 import { AddAgent } from './AddAgent'
 import { api, messageOf, onChange } from './api'
 import { ApprovalPicker } from './ApprovalPicker'
+import { AttachButton, AttachedFiles, useAttachments } from './Attach'
 import { Avatar } from './Avatar'
 import { Dialog } from './Dialog'
 import { Estimate } from './Estimate'
 import { QuestionCard } from './Questions'
+import { ResultView } from './ResultView'
 import { AnswerBody, RequestBlock, useFollow } from './Stream'
 import { suggestTeam } from './suggestTeam'
 
@@ -38,6 +40,9 @@ export function ProjectView({ project, setups, onChange: onProject, onError, onA
   const [connectors, setConnectors] = useState<ConnectorView[]>([])
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState(false)
+  /** The request whose result is open next to the conversation. Null inside: the project's files. */
+  const [seeing, setSeeing] = useState<{ requestId: string | null } | null>(null)
+  const closeResult = useCallback(() => setSeeing(null), [])
 
   const run = useCallback(async (work: () => Promise<void>) => {
     try { await work() } catch (e) { onError(messageOf(e)) }
@@ -83,7 +88,7 @@ export function ProjectView({ project, setups, onChange: onProject, onError, onA
   const follow = useFollow(JSON.stringify([entries.length, team?.questions.length, chat?.messages.at(-1)?.text.length, team?.agents.map((a) => a.activity.at(-1)?.id)]))
 
   return (
-    <div className={panel ? 'project panel-open' : 'project'}>
+    <div className={seeing ? 'project seeing' : panel ? 'project panel-open' : 'project'}>
       <div className="column">
         <header className="top">
           <h1>{project.name}</h1>
@@ -101,7 +106,7 @@ export function ProjectView({ project, setups, onChange: onProject, onError, onA
         <section className="stream" ref={follow} aria-label="Conversation with the team">
           <div className="col">
             {team && team.agents.length === 0 && <EmptyTeam projectId={project.id} setups={setups} run={run} onAgents={onAgents} />}
-            {team && entries.map((e) => <Entry key={e.key} entry={e} team={team} programOf={programOf} nameOf={nameOf} canWork={canWork} run={run} />)}
+            {team && entries.map((e) => <Entry key={e.key} entry={e} team={team} programOf={programOf} nameOf={nameOf} canWork={canWork} onSee={(requestId) => setSeeing({ requestId })} run={run} />)}
             {team?.questions.map((q) => (
               <QuestionCard key={q.id} question={q} run={run}
                 program={programOf(team.tasks.find((t) => t.id === q.taskId)?.agentId ?? '')} />
@@ -115,9 +120,13 @@ export function ProjectView({ project, setups, onChange: onProject, onError, onA
         )}
       </div>
 
-      <aside className="panel" aria-label="Team, files and checkpoints">
-        {team && <TeamSide project={project} team={team} setups={setups} nameOf={nameOf} run={run} onProject={onProject} onAgents={onAgents} />}
-      </aside>
+      {seeing ? (
+        <ResultView key={seeing.requestId ?? 'files'} projectId={project.id} requestId={seeing.requestId} version={project.checkpoints[0]?.id} run={run} onClose={closeResult} />
+      ) : (
+        <aside className="panel" aria-label="Team, files and checkpoints">
+          {team && <TeamSide project={project} team={team} setups={setups} nameOf={nameOf} run={run} onProject={onProject} onAgents={onAgents} onFiles={() => setSeeing({ requestId: null })} />}
+        </aside>
+      )}
     </div>
   )
 }
@@ -140,17 +149,18 @@ function streamOf(team: Team, chat: Chat | null): StreamEntry[] {
   return entries.sort((a, b) => a.at - b.at)
 }
 
-function Entry({ entry, team, programOf, nameOf, canWork, run }: {
+function Entry({ entry, team, programOf, nameOf, canWork, onSee, run }: {
   entry: StreamEntry
   team: Team
   programOf: (agentId: string) => string
   nameOf: (adapter: string) => string
   canWork: (a: AgentCard | undefined) => boolean
+  onSee: (requestId: string) => void
   run: (work: () => Promise<void>) => Promise<void>
 }) {
   if (entry.kind === 'request') {
     return <RequestBlock request={entry.request} parts={entry.parts} agents={team.agents} programOf={programOf}
-      canStart={(t) => canWork(team.agents.find((a) => a.id === t.agentId))} run={run} />
+      canStart={(t) => canWork(team.agents.find((a) => a.id === t.agentId))} onSee={onSee} run={run} />
   }
   if (entry.kind === 'message') {
     const m = entry.message
@@ -159,7 +169,7 @@ function Entry({ entry, team, programOf, nameOf, canWork, run }: {
   const answers = entry.chat.messages.filter((m) => m.replyTo === entry.question.id)
   return (
     <>
-      <div className="me"><span className="tag">Just talk</span>{entry.question.text}</div>
+      <div className="me"><span className="tag">Just talk</span>{entry.question.text}<AttachedFiles files={entry.question.attachments} /></div>
       {answers.map((a) => (
         <div className="msg" key={a.id}>
           <Avatar name={nameOf(a.adapter!)} colourOf={a.adapter!} />
@@ -226,6 +236,7 @@ function Composer({ project, team, chat, setups, estimates, connectors, canWork,
   const [chosen, setChosen] = useState('')
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
+  const attached = useAttachments(run)
 
   const manager = team.agents.find((a) => a.isManager)
   const agent = team.agents.find((a) => a.id === chosen) ?? manager ?? team.agents.find((a) => a.status !== 'working') ?? team.agents[0]
@@ -243,17 +254,18 @@ function Composer({ project, team, chat, setups, estimates, connectors, canWork,
       if (talking) {
         if (!talkTo) return
         const target = chat ?? await api.newChat({ projectId: project.id, with: [talkTo] })
-        onChat(await api.sendChat({ chatId: target.id, text: request, with: [talkTo] }))
+        onChat(await api.sendChat({ chatId: target.id, text: request, with: [talkTo], attachments: attached.ids }))
         setText(null)
+        attached.clear()
         return
       }
-      const result = await api.startTask({ agentId: agent!.id, prompt: request, saveChanges })
+      const result = await api.startTask({ agentId: agent!.id, prompt: request, saveChanges, attachments: attached.ids })
       setAsking(result.status === 'needs_save')
-      if (result.status === 'started') { setText(null); setChosen('') }
+      if (result.status === 'started') { setText(null); setChosen(''); attached.clear() }
     })
     setBusy(false)
   }
-  const ready = request.trim() !== '' && !busy && (talking ? !!talkTo && !answering : canWork(agent))
+  const ready = request.trim() !== '' && !busy && !attached.adding && (talking ? !!talkTo && !answering : canWork(agent))
   const submit = (event: FormEvent) => { event.preventDefault(); if (ready) void send(false) }
   const enter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (ready) void send(false) }
@@ -262,11 +274,13 @@ function Composer({ project, team, chat, setups, estimates, connectors, canWork,
 
   return (
     <form className="composer" onSubmit={submit}>
-      <div className="box">
+      <div {...attached.box}>
+        <AttachedFiles files={attached.files} adding={attached.adding} onRemove={attached.remove} />
         <textarea aria-label={label} rows={1} value={request} onChange={(e) => setText(e.target.value)} onKeyDown={enter}
           placeholder={talking ? 'Ask about the project. Nothing is changed.' : agent?.isManager ? 'Ask the team for something…' : 'Make a start screen with a Play button'} />
         <div className="bar">
           <div className="to">
+            <AttachButton to={attached} />
             <label htmlFor="to">To</label>
             {talking ? (
               <select id="to" value={talkTo ?? ''} onChange={(e) => setChosen(e.target.value)}>
@@ -351,7 +365,7 @@ function ProjectMenu({ project, run, onProject, onForgotten, onClose }: {
 }
 
 /** The side panel: who is in the team, the folder, and the checkpoints. */
-function TeamSide({ project, team, setups, nameOf, run, onProject, onAgents }: {
+function TeamSide({ project, team, setups, nameOf, run, onProject, onAgents, onFiles }: {
   project: ProjectDetail
   team: Team
   setups: AgentSetup[]
@@ -359,6 +373,7 @@ function TeamSide({ project, team, setups, nameOf, run, onProject, onAgents }: {
   run: (work: () => Promise<void>) => Promise<void>
   onProject: (p: ProjectDetail) => void
   onAgents: () => void
+  onFiles: () => void
 }) {
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<AgentCard | null>(null)
@@ -412,6 +427,7 @@ function TeamSide({ project, team, setups, nameOf, run, onProject, onAgents }: {
         <button className="file" disabled={project.missing} onClick={() => run(() => api.revealProject(project.id))} title={project.path}>
           <span aria-hidden="true">📁</span><b>{project.path.split(/[\\/]/).at(-1)}</b><span className="hint">Show</span>
         </button>
+        <button className="quiet link" disabled={project.missing} onClick={onFiles}>Look at the files here</button>
       </section>
 
       <section>

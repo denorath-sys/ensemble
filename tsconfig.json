@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["apps/*/src", "apps/*/*.ts", "packages/*/src", "packages/*/test", "vitest.config.ts"]
+  "include": ["apps/*/src", "apps/*/test", "apps/*/*.ts", "packages/*/src", "packages/*/test", "vitest.config.ts"]
 }

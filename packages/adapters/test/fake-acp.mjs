@@ -30,15 +30,17 @@ export async function serveAcp({ file, signedIn = true, models = [], authMethods
   let model = models[0]
   let team
   let resumed = false
+  let extra = []
 
   createInterface({ input: process.stdin }).on('line', async (line) => {
     const { id, method, params, result } = JSON.parse(line)
     if (!method) return answers.get(id)?.(result)
-    if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentInfo: { name: 'Fake', version: '9.9.9' }, agentCapabilities: { mcpCapabilities: { http: true } }, ...(authMethods ? { authMethods } : {}) } })
+    if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentInfo: { name: 'Fake', version: '9.9.9' }, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: true }, sessionCapabilities: { additionalDirectories: {} } }, ...(authMethods ? { authMethods } : {}) } })
     if (method === 'authenticate') { onAuthenticate?.(params.methodId); return send({ id, result: {} }) }
     if (method === 'session/new' && !isSignedIn()) return send({ id, error: { code: -32000, message: 'Authentication required' } })
     if (method === 'session/new' || method === 'session/resume') {
       resumed = method === 'session/resume'
+      extra = params.additionalDirectories ?? []
       const server = params.mcpServers.find((s) => s.name === 'ensemble')
       if (server) team = { url: server.url, token: server.headers[0].value.replace('Bearer ', '') }
       send({ id, result: { ...(method === 'session/new' ? { sessionId: 's1' } : {}), configOptions: models.length ? [{ id: 'model', currentValue: model, options: models.map((value) => ({ value })) }] : [] } })
@@ -60,8 +62,12 @@ export async function serveAcp({ file, signedIn = true, models = [], authMethods
       if (prompt.includes('TALK')) {
         const here = join(process.cwd(), 'talk.txt')
         await call('c9', 'edit', 'write', here, () => writeFileSync(here, 'should not be here'))
+        const seen = params.prompt.filter((p) => p.type === 'image').length
+        // Reading an attached file is fine; anything else outside is not.
+        const opened = []
+        for (const dir of extra) opened.push(await call(`r-${dir}`, 'read', 'read', join(dir, 'x')), await call(`e-${dir}`, 'edit', 'write', join(dir, 'x')))
         await wait(Number(process.env.FAKE_TALK_MS ?? 30))
-        say(`${resumed ? 'Again' : 'First'}, ${model ?? 'the agent'} says: ${prompt.slice(prompt.lastIndexOf('TALK') + 4).trim()}`)
+        say(`${resumed ? 'Again' : 'First'}, ${model ?? 'the agent'} says: ${prompt.slice(prompt.lastIndexOf('TALK') + 4).trim()}${seen ? ` [sees ${seen}, may ${opened.join()}]` : ''}`)
         return send({ id, result: { stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } } })
       }
       say('Starting the work.')

@@ -71,6 +71,7 @@ class CodexRun extends CliRun {
   private threadId = ''
   private turnId = ''
   private lastText = ''
+  private typing = { item: '', text: '' }
   private tokens = { inputTokens: null as number | null, outputTokens: null as number | null }
 
   constructor(file: string, options: StartOptions) {
@@ -109,7 +110,7 @@ class CodexRun extends CliRun {
     this.events.push({ type: 'started', externalId: this.threadId, model: text(opened.model), cliVersion: text(thread.cliVersion) })
     const started = await this.rpc.call('turn/start', {
       threadId: this.threadId,
-      input: input(prompt),
+      input: [...input(prompt), ...(this.options.images ?? []).map((path) => ({ type: 'localImage', path }))],
       // Write access for this turn: the work folder and the system's own temp folder, no network.
       // A conversation may only read.
       sandboxPolicy: this.options.readOnly
@@ -121,6 +122,11 @@ class CodexRun extends CliRun {
 
   private read(method: string, params: Json): void {
     if (params.threadId !== this.threadId) return // A helper agent's own thread.
+    if (method === 'item/agentMessage/delta') {
+      const item = String(params.itemId)
+      this.typing = { item, text: (item === this.typing.item ? this.typing.text : '') + String(params.delta ?? '') }
+      if (this.typing.text.trim()) this.events.push({ type: 'typing', text: this.typing.text })
+    }
     if (method === 'item/started' || method === 'item/completed') {
       const event = parseItem(object(params.item), method === 'item/completed', this.options.workdir)
       if (event?.type === 'text') this.lastText = event.text

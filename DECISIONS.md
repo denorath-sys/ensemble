@@ -270,3 +270,26 @@ Checked against LM Studio 0.4.13 and OpenCode 2.6.7 on a Mac with an M1 and 16 G
 - Ollama has not been tried with the real program, and nothing here has been tried by hand on Windows or Linux.
 - A local model has not been tried as a manager.
 
+
+## Live answers, results, attachments and notifications (2026-12-22)
+
+- **Live answers.** Each adapter reports a message as far as it has come (`typing`), then the whole message (`text`). Claude Code needs `--include-partial-messages`; Codex sends `item/agentMessage/delta`; ACP agents always send pieces. Live text goes straight to the window and is never stored. A chat answer that is stopped halfway keeps what was written.
+- **Attached files are Ensemble's own copies**, in its data folder, up to 25 MB each and 10 at a time. They go when their task or chat goes; files that were never sent go at the next start.
+- **For a task they are put in `.ensemble/` in the agent's own copy of the project**, which git is told to ignore, so they never end up in the project by themselves. Reading them from Ensemble's data folder failed in a real run: that path has a space on macOS, and Gemma 4 E4B left out the quotes in `cp`. For the same reason their names have no spaces. Everyone who works on a part of the request gets the files.
+- **In a chat they are read where they are**, because a chat may not write to the project folder: `--add-dir` for Claude Code, `additionalDirectories` for ACP agents. Codex may read everywhere anyway.
+- **Codex and ACP agents also get the pictures in the message.** Claude Code opens them itself, and makes large ones smaller.
+- **Previews have an address of their own**, `preview://<project id>/`. A page there is a stranger to the app's window, has its own storage, and cannot leave for another address, download anything, or use the camera or microphone. It may load things from the internet, as in a browser. Hidden files and files that usually hold secrets are never served, also not through links.
+- **"What changed" compares each checkpoint of the request with the one before it**, so changes by others in between are left out.
+- **Notifications** are for finished or stuck requests, questions, steps that wait for an OK, and answers. Only while Ensemble's window is not in front, and they can be turned off in Settings. The dock icon bounces (on Windows and Linux the taskbar flashes) as well, because macOS shows no notifications of unsigned apps.
+
+### Checked
+
+- OpenCode 2.6.7 with Gemma 4 E4B described an attached picture and read an attached note, with live text.
+- Claude Code 2.1.353 and Codex 0.179.0, the real programs with a pretend model service on this computer: live text, reading an attached picture, and the picture in the message.
+- The app test tries to get out of the preview, and leaves a page in an endless loop: the app keeps working.
+
+### Known gaps
+
+- The notifications themselves have not been seen on a screen; the tests write them to a file. The current downloads are not signed, so on macOS probably only the dock icon will move.
+- Projects that need a build step or a server of their own do not run in the preview.
+- Files cannot be attached on the "New project" page yet, only once the project is there.

@@ -42,6 +42,10 @@ else if (args.join(' ') === 'login status') {
         send({ method: 'item/completed', params: { threadId: thread, turnId: 'turn-1', item: { status: 'completed', ...item } } })
       }
       send({ id, result: { turn } })
+      const write_out = (id, text) => {
+        for (const delta of text.match(/\S+\s*/g) ?? []) send({ method: 'item/agentMessage/delta', params: { threadId: thread, turnId: 'turn-1', itemId: id, delta } })
+        item({ type: 'agentMessage', id, text })
+      }
       const demo = demoFor(prompt, 'codex')
       if (demo) {
         await useTeam((demo.team ?? []).map((t) => `TEAM ${t}`).join('\n'), team)
@@ -51,7 +55,7 @@ else if (args.join(' ') === 'login status') {
           item({ type: 'fileChange', id: `f-${name}`, changes: [{ path, kind: 'add', diff: '' }] })
         }
         await wait(Number(process.env[demo.talk ? 'FAKE_TALK_MS' : 'FAKE_WORK_MS'] ?? 20))
-        item({ type: 'agentMessage', id: 'i9', text: demo.say })
+        write_out('i9', demo.say)
         send({ method: 'turn/completed', params: { threadId: thread, turn: { ...turn, status: 'completed' } } })
         continue
       }
@@ -62,7 +66,8 @@ else if (args.join(' ') === 'login status') {
       if (prompt.includes('TALK')) {
         if (params.sandboxPolicy.type !== 'readOnly') writeFileSync(join(process.cwd(), 'talk.txt'), 'should not be here')
         await wait(Number(process.env.FAKE_TALK_MS ?? 30))
-        item({ type: 'agentMessage', id: 'i9', text: `${resumed ? 'Again' : 'First'}, Codex says: ${prompt.slice(prompt.lastIndexOf('TALK') + 4).trim()}` })
+        const seen = params.input.filter((i) => i.type === 'localImage').length
+        write_out('i9', `${resumed ? 'Again' : 'First'}, Codex says: ${prompt.slice(prompt.lastIndexOf('TALK') + 4).trim()}${seen ? ` [sees ${seen}]` : ''}`)
         send({ method: 'turn/completed', params: { threadId: thread, turn: { ...turn, status: 'completed' } } })
         continue
       }
@@ -74,7 +79,7 @@ else if (args.join(' ') === 'login status') {
       item({ type: 'commandExecution', id: 'i2', command: 'npm test', status: 'failed' })
       send({ method: 'item/completed', params: { threadId: 'someone-else', item: { type: 'agentMessage', id: 'x', text: 'not mine' } } })
       await wait(Number(process.env.FAKE_WORK_MS ?? 20))
-      item({ type: 'agentMessage', id: 'i3', text: 'Codex is done.' })
+      write_out('i3', 'Codex is done.')
       send({ method: 'thread/tokenUsage/updated', params: { threadId: thread, tokenUsage: { total: { inputTokens: 7, outputTokens: 3 } } } })
       send({ method: 'turn/completed', params: { threadId: thread, turn: { ...turn, status: 'completed' } } })
     }

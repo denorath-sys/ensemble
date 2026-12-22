@@ -9,6 +9,7 @@ import {
   catchUp, commitAll, excludeSecrets, gitDir, hasChanges, hasConflictMarkers, headCommit, mergeBranch,
   removeWorktree, restore, retireBranch, useWorktree
 } from './git'
+import type { Attachments, Given } from './attachments'
 import { MEDIA, type Connectors } from './connectors'
 import { Estimates } from './estimates'
 import { instructionsFor, writeTeamFiles, type Teammate } from './instructions'
@@ -45,10 +46,14 @@ interface Options {
   worktreeRoot: string
   /** Called whenever something about a project's team changed. */
   onChange: (projectId: string) => void
+  /** Called while an agent writes a message, with the message as far as it has come. Empty when it starts on a task. */
+  onTyping?: (agentId: string, text: string) => void
   /** How long an agent may go without any sign of life, in milliseconds. */
   quietLimit?: number
   /** Tools that bill per use, such as ElevenLabs. */
   connectors?: Connectors
+  /** Files the user gives along with tasks. */
+  attachments?: Attachments
 }
 
 interface Job {
@@ -106,13 +111,15 @@ export class TaskRunner {
     const { db } = this.o
     const agents = db.prepare('SELECT * FROM agents WHERE project_id = ? AND removed_at IS NULL ORDER BY created_at, rowid').all(projectId) as unknown as AgentRow[]
     const { steps, order } = this.plan(projectId)
+    const attached = this.o.attachments?.ofProject(projectId)
+    const delivered = new Set((db.prepare('SELECT DISTINCT task_id FROM checkpoints WHERE project_id = ? AND task_id IS NOT NULL').all(projectId) as { task_id: string }[]).map((r) => r.task_id))
     const asking = new Set(steps.filter((s) => s.row.asked > 0).map((s) => s.row.assignee_id))
     return {
       agents: agents.map((a) => ({
         id: a.id, adapter: a.adapter, role: a.role, isManager: a.is_manager === 1,
         status: a.status !== 'working' && asking.has(a.id) ? 'waiting' : a.status, activity: this.activity(a.id)
       })),
-      tasks: steps.map((s) => this.view(s, order)).reverse(),
+      tasks: steps.map((s) => ({ ...this.view(s, order), attachments: attached?.get(s.id) ?? [], delivered: delivered.has(s.id) })).reverse(),
       questions: this.questions.open(projectId),
       messages: this.teamwork.messages(projectId)
     }
@@ -164,6 +171,8 @@ export class TaskRunner {
   async startTask(input: StartTaskInput): Promise<StartTaskResult> {
     const prompt = input.prompt.trim()
     if (!prompt) throw new UserError('Describe the task first.')
+    const files = input.attachments ?? []
+    this.o.attachments?.check(files)
     const agent = this.agent(input.agentId)
     const project = this.ready(agent)
     const saved = await this.inTurn(project.id, () => this.saveUserChanges(project, input.saveChanges === true))
@@ -176,6 +185,7 @@ export class TaskRunner {
       .prepare(`INSERT INTO tasks (id, project_id, title, description, status, assignee_id, branch, created_at, updated_at)
                 VALUES (?,?,?,?,'todo',?,?,?,?)`)
       .run(id, project.id, titleOf(prompt), prompt, agent.id, branchOf(id), now, now)
+    this.o.attachments?.give(files, { taskId: id })
     this.launch(project, agent, this.task(id))
     return { status: 'started' }
   }
@@ -361,6 +371,7 @@ export class TaskRunner {
     this.held.delete(task.id)
     this.setTask(task.id, 'in_progress', null)
     this.setAgent(agent.id, 'working')
+    this.o.onTyping?.(agent.id, '')
     this.o.onChange(project.id)
 
     job.finished = this.execute(project, agent, task, job)
@@ -393,12 +404,14 @@ export class TaskRunner {
     const worktree = agent.worktree_path
     const team = this.teammates(project.id)
     const resume = task.external_id
+    let given: Given[] = []
     const clash = await this.inTurn(project.id, async () => {
       await this.saveLeftovers(worktree)
       await excludeSecrets(project.path)
       await writeTeamFiles(project, team)
       await useWorktree(project.path, worktree, task.branch)
       await this.bringHeld(task.id, worktree)
+      given = await this.bringAttached(task, worktree)
       // An earlier attempt may have saved unresolved markers on the branch, so look for those too.
       return (await catchUp(worktree, (await headCommit(project.path))!)) ||
         ((await hasConflictMarkers(worktree)) && !(await hasConflictMarkers(project.path)))
@@ -417,7 +430,8 @@ export class TaskRunner {
       if (job.stopped) { unread?.undo(); return STOPPED }
       return this.follow(adapter.id, sessionId, agent, job, await adapter.start({
         workdir: worktree,
-        prompt: this.promptFor(task, answers?.text ?? null, unread?.text ?? null, clash),
+        prompt: this.promptFor(task, answers?.text ?? null, unread?.text ?? null, clash, given),
+        images: resume ? [] : given.filter((g) => g.kind === 'image').map((g) => join(worktree, g.path)),
         instructions: instructionsFor(project, agent.role, team),
         // Git data is shared with the project folder, so only Ensemble may change it.
         protectedPaths: [await gitDir(project.path), join(worktree, '.git')],
@@ -513,6 +527,8 @@ export class TaskRunner {
     try {
       for await (const event of run.stream()) {
         watchdog.refresh()
+        if (event.type === 'typing' || event.type === 'text') this.o.onTyping?.(agent.id, event.text)
+        if (event.type === 'typing') continue
         insert.run(sessionId, event.type, JSON.stringify(event), Date.now())
         if (event.type === 'started') {
           this.o.db.prepare('UPDATE sessions SET external_id = ?, cli_version = ? WHERE id = ?')
@@ -538,6 +554,14 @@ export class TaskRunner {
     if (!existsSync(join(held, MEDIA))) return
     await cp(join(held, MEDIA), join(worktree, MEDIA), { recursive: true, force: false })
     await rm(held, { recursive: true, force: true })
+  }
+
+  /** The user's files belong to the whole request, so everyone who works on a part of it gets them. */
+  private async bringAttached(task: TaskRow, worktree: string): Promise<Given[]> {
+    const { attachments } = this.o
+    if (!attachments) return []
+    const request = this.plan(task.project_id).order.requestOf(toStep(task))
+    return attachments.bring(attachments.ofProject(task.project_id).get(request) ?? [], worktree)
   }
 
   /** Unfinished work goes on the task's own branch, so switching tasks never loses it. */
@@ -580,7 +604,7 @@ export class TaskRunner {
     return { steps, order: new Order(steps) }
   }
 
-  private view(step: TaskStep, order: Order<TaskStep>): Task {
+  private view(step: TaskStep, order: Order<TaskStep>): Omit<Task, 'attachments' | 'delivered'> {
     const { row } = step
     const missing = step.status === 'todo' ? order.missing(step) : null
     const held = this.held.has(step.id)
@@ -605,13 +629,14 @@ export class TaskRunner {
     for (const s of [step, ...order.below(step.id).filter((b) => b.status === 'todo')]) this.setTask(s.id, 'cancelled', why)
   }
 
-  private promptFor(task: TaskRow, answers: string | null, messages: string | null, clash: boolean): string {
+  private promptFor(task: TaskRow, answers: string | null, messages: string | null, clash: boolean, given: Given[]): string {
     const { steps, order } = this.plan(task.project_id)
     const report = ({ row }: TaskStep): Report => ({ role: row.agent_role, title: row.title, status: row.status, result: row.result })
     const needs = JSON.parse(task.needs) as string[]
     const manages = this.agent(task.assignee_id).is_manager === 1
     return promptFor({
       description: task.description, resumed: task.external_id !== null, answers, messages, clash,
+      given: { files: given, own: task.parent_id === null },
       from: task.parent_role === null ? null : { role: task.parent_role, summary: task.parent_result },
       before: steps.filter((s) => needs.includes(s.id) && s.status === 'done').map(report),
       handedOut: manages ? order.below(task.id).filter((s) => s.status !== 'todo').map(report) : []

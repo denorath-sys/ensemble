@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { extname, isAbsolute, relative, resolve } from 'node:path'
 import { checkAccount, signInThrough, type Launch } from './acp-account'
 import type { InstalledAgent } from './catalog'
 import { Cli } from './cli'
@@ -210,15 +211,17 @@ class AcpRun extends CliRun {
   }
 
   private async begin(): Promise<void> {
-    const { workdir, instructions, prompt, resume, team } = this.options
+    const { workdir, instructions, prompt, resume, team, readDirs = [], images = [] } = this.options
     const hello = await this.rpc.call('initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: 'ensemble', title: 'Ensemble', version: '0.1.0' }
     })
-    const canJoin = object(object(hello.agentCapabilities).mcpCapabilities).http === true
+    const can = object(hello.agentCapabilities)
+    const canJoin = object(can.mcpCapabilities).http === true
     const place = {
       cwd: workdir,
+      ...(readDirs.length && object(can.sessionCapabilities).additionalDirectories ? { additionalDirectories: readDirs } : {}),
       mcpServers: team && canJoin
         ? [{ type: 'http', name: TEAM, url: team.url, headers: [{ name: 'Authorization', value: `Bearer ${team.token}` }] }]
         : []
@@ -232,11 +235,13 @@ class AcpRun extends CliRun {
 
     // The protocol has no place for instructions, so they go in front of the first message.
     this.queue.unshift(`${instructions}\n\n${this.options.readOnly ? 'The user says' : 'Your task'}:\n${prompt}`)
+    let pictures = object(can.promptCapabilities).image === true ? await imageBlocks(images) : []
     let inputTokens: number | null = null
     let outputTokens: number | null = null
     let reminders = 0
     for (let next = this.queue.shift(); next; next = this.queue.shift()) {
-      const turn = await this.rpc.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: next }] })
+      const turn = await this.rpc.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: next }, ...pictures] })
+      pictures = []
       this.flush()
       const usage = object(turn.usage)
       inputTokens = number(usage.inputTokens)
@@ -267,7 +272,9 @@ class AcpRun extends CliRun {
   private read(update: Json): void {
     if (update.sessionUpdate === 'agent_message_chunk') {
       const content = object(update.content)
-      if (content.type === 'text') this.text += String(content.text)
+      if (content.type !== 'text') return
+      this.text += String(content.text)
+      if (this.text.trim()) this.events.push({ type: 'typing', text: this.text.trimStart() })
       return
     }
     if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return
@@ -275,7 +282,7 @@ class AcpRun extends CliRun {
     for (const event of parseTool(update, this.shown, this.options.workdir)) this.events.push(event)
   }
 
-  /** Text arrives in small pieces. It is shown once the agent moves on to something else. */
+  /** Text arrives in small pieces. It is complete once the agent moves on to something else. */
   private flush(): void {
     const said = this.text.trim()
     this.text = ''
@@ -288,7 +295,7 @@ class AcpRun extends CliRun {
   private answer(params: Json): Json {
     const call = object(params.toolCall)
     const options = list(params.options)
-    const allowed = isAllowed(call, this.options.workdir, this.confined, this.options.readOnly)
+    const allowed = isAllowed(call, this.options.workdir, this.confined, this.options.readOnly, this.options.readDirs)
     const option = options.find((o) => o.kind === (allowed ? 'allow_once' : 'reject_once'))
     if (!allowed) {
       this.flush()
@@ -297,6 +304,19 @@ class AcpRun extends CliRun {
     }
     return { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } }
   }
+}
+
+const PICTURES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }
+/** Providers refuse larger ones. The agent can still open the file itself. */
+const MAX_PICTURE = 3_500_000
+
+async function imageBlocks(paths: string[]): Promise<Json[]> {
+  const blocks = await Promise.all(paths.map(async (path) => {
+    const mimeType = PICTURES[extname(path).toLowerCase()]
+    if (!mimeType || (await stat(path)).size > MAX_PICTURE) return []
+    return [{ type: 'image', mimeType, data: (await readFile(path)).toString('base64') }]
+  }))
+  return blocks.flat()
 }
 
 const MAX_REMINDERS = 3
@@ -313,14 +333,15 @@ const CHANGES = ['edit', 'delete', 'move']
 const KNOWN = [...CHANGES, 'execute', 'read', 'search', 'fetch', 'think']
 
 /** Work inside the folder is fine. Commands need a sandbox around them. Everything else is refused. */
-export function isAllowed(call: Json, workdir: string, sandboxed: boolean, readOnly = false): boolean {
+export function isAllowed(call: Json, workdir: string, sandboxed: boolean, readOnly = false, readDirs: string[] = []): boolean {
   // Antigravity also offers the tool servers from the user's own settings. Only the team's is fine.
   if (call.name === 'call_mcp_tool') return !readOnly && object(call.rawInput).ServerName === TEAM
   const kind = String(call.kind)
   if (!KNOWN.includes(kind)) return false
   if (readOnly && (kind === 'execute' || CHANGES.includes(kind))) return false
   const places = list(call.locations).map((l) => String(l.path))
-  if (!places.every((path) => isInside(path, workdir))) return false
+  const open = kind === 'read' || kind === 'search' ? [workdir, ...readDirs] : [workdir]
+  if (!places.every((path) => open.some((dir) => isInside(resolve(workdir, path), dir)))) return false
   if (kind === 'execute') return sandboxed
   return !CHANGES.includes(kind) || places.length > 0 || sandboxed
 }

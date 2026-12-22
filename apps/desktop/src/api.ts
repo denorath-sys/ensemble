@@ -1,7 +1,7 @@
 import type { CatalogEntry } from '@ensemble/adapters'
 import type { SetupStatus, UsageLimit } from '@ensemble/adapters/types'
 import type {
-  AddAgentInput, ApprovalLevel, Chat, ChatSummary, ConnectorView, NewChatInput, SendChatInput, Estimate, CreateProjectInput, OpenFolderInput, OpenFolderResult, ProjectDetail, ProjectSummary,
+  AddAgentInput, ApprovalLevel, Attachment, ProjectResult, Chat, ChatSummary, ConnectorView, NewChatInput, SendChatInput, Estimate, CreateProjectInput, OpenFolderInput, OpenFolderResult, ProjectDetail, ProjectSummary,
   StartTaskInput, StartTaskResult, Team
 } from '@ensemble/core/types'
 
@@ -47,6 +47,18 @@ export interface EnsembleApi {
   stopTask(taskId: string): Promise<void>
   cancelTask(taskId: string): Promise<void>
   answerQuestion(questionId: string, answer: string): Promise<void>
+  /** The project's files, and what a request made or changed. Without a request: only the files. */
+  getResult(projectId: string, requestId: string | null): Promise<ProjectResult>
+  getDiff(projectId: string, requestId: string, file: string): Promise<string>
+  /** Null when the file is not text, or too long to read here. */
+  getText(projectId: string, file: string): Promise<string | null>
+  revealFile(projectId: string, file: string): Promise<void>
+  /** Keeps a copy of a file the user wants to send along. */
+  addAttachment(name: string, data: ArrayBuffer): Promise<Attachment>
+  removeAttachment(id: string): Promise<void>
+  /** Whether the user hears about finished work and questions while another app is in front. */
+  getNotify(): Promise<boolean>
+  setNotify(on: boolean): Promise<void>
   goBack(projectId: string, checkpointId: string): Promise<ProjectDetail>
   getSetups(recheck?: boolean): Promise<AgentSetup[]>
   installAgent(id: string): Promise<void>
@@ -86,7 +98,8 @@ export const API_METHODS = [
   'listProjects', 'openProject', 'createProject', 'openFolder', 'updateProject',
   'forgetProject', 'revealProject', 'defaultParentDir', 'chooseFolder',
   'getTeam', 'addAgent', 'removeAgent', 'startTask', 'continueTask', 'stopTask', 'cancelTask',
-  'answerQuestion', 'goBack',
+  'answerQuestion', 'goBack', 'getResult', 'getDiff', 'getText', 'revealFile',
+  'addAttachment', 'removeAttachment', 'getNotify', 'setNotify',
   'getSetups', 'installAgent', 'connectAgent', 'chooseModel', 'signIn', 'reopenSignIn', 'cancelSignIn',
   'getCatalog', 'installFromCatalog', 'getEstimates',
   'getConnectors', 'setConnectorKey', 'removeConnectorKey', 'setConnectorAsk', 'installConnectorProgram', 'openLink',
@@ -96,6 +109,21 @@ export const API_METHODS = [
 
 /** Sent to the window when something changed: a project or chat id, 'chats', 'setup', 'catalog' or 'connectors'. */
 export const CHANGED = 'changed'
+
+/** Sent while an agent writes, with the message as far as it has come. */
+export const TYPING = 'typing'
+/** Whose message: an agent in a project's team, or one answer in a chat. */
+export const agentKey = (agentId: string) => `agent ${agentId}`
+export const answerKey = (messageId: number) => `answer ${messageId}`
+
+/** Sent when the user clicked a notification: show this. */
+export const GO = 'go'
+export type Place = { projectId: string } | { chatId: string }
+
+/** Where the window shows files from: a project's under its id, and what the user attached under 'attachments'. */
+export const PREVIEW_SCHEME = 'preview'
+export const previewUrl = (projectId: string, file: string) => `${PREVIEW_SCHEME}://${projectId}/${file.split('/').map(encodeURIComponent).join('/')}`
+export const attachmentUrl = (id: string) => `${PREVIEW_SCHEME}://attachments/${id}`
 
 /** Electron rewrites thrown errors, so results cross the bridge in an envelope. */
 export type Reply = { ok: true; value: unknown } | { ok: false; message: string }

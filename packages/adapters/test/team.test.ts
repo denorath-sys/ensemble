@@ -34,7 +34,7 @@ it.each(adapters.map((a) => [a.name, a] as const))('%s reaches the team with its
     team: await server.admit(name)
   })
   const events: AgentEvent[] = []
-  for await (const event of run.stream()) events.push(event)
+  for await (const event of run.stream()) if (event.type !== 'typing') events.push(event)
   expect(events.some((e) => e.type === 'text' && e.text.includes(`${name} wrote to Writer`))).toBe(true)
   expect(await run.send('too late')).toBe(false)
 })

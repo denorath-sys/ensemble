@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,7 +24,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
 
 async function collect(run: AgentRun): Promise<AgentEvent[]> {
   const events: AgentEvent[] = []
-  for await (const e of run.stream()) events.push(e)
+  for await (const e of run.stream()) if (e.type !== 'typing') events.push(e)
   return events
 }
 const run = async (adapter: typeof codex, prompt: string, resume?: string) =>
@@ -171,5 +171,32 @@ describe('ACP agents', () => {
     const hidden = args[1]!.split('\n').find((l) => l.startsWith('(deny file-read*'))!
     expect(hidden).toContain('/.codex"')
     expect(hidden).not.toContain('/.gemini"')
+  })
+})
+
+describe('attached files and live text', () => {
+  it('shows pictures to the model, and a message while it is being written', async () => {
+    const dir2 = join(dir, 'given files')
+    mkdirSync(dir2)
+    writeFileSync(join(dir2, 'a.png'), 'picture')
+    for (const [adapter, answer] of [[codex, 'First, Codex says: hi [sees 1]'], [opencode, expect.stringMatching(/ says: hi \[sees 1, may true,false\]$/)]] as const) {
+      const events: AgentEvent[] = []
+      const started = await adapter!.start({ ...options('TALK hi'), readOnly: true, readDirs: [dir2], images: [join(dir2, 'a.png')] })
+      for await (const e of started.stream()) events.push(e)
+      expect(events.at(-1)).toMatchObject({ outcome: 'ok', message: answer })
+      const typed = events.flatMap((e) => (e.type === 'typing' ? [e.text] : []))
+      expect(typed.length).toBeGreaterThan(2)
+      expect(typed.every((text, n) => n === 0 || text.startsWith(typed[n - 1]!.trimEnd()))).toBe(true)
+      expect(typed.at(-1)).toEqual(answer)
+    }
+  })
+
+  it('opens attached files for reading only', () => {
+    const call = (kind: string, path: string) => isAllowed({ kind, locations: [{ path }] }, '/w', true, false, ['/given/1'])
+    expect(call('read', '/given/1/a.png')).toBe(true)
+    expect(call('edit', '/given/1/a.png')).toBe(false)
+    expect(call('read', '/given/2/a.png')).toBe(false)
+    expect(call('read', '/given/1/../2/a.png')).toBe(false)
+    expect(call('read', 'notes.txt')).toBe(true)
   })
 })

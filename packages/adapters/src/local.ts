@@ -16,6 +16,8 @@ export interface LocalModel {
   name: string
   /** It can use tools, which work in a project needs. */
   tools: boolean
+  /** It understands pictures. */
+  sees: boolean
   size: number
   maxContext: number | null
   /** Opened in LM Studio now, with this much room. */
@@ -202,7 +204,7 @@ export function localPreset(model: LocalModel, modelId: string, context: number,
               [model.key]: {
                 modelID: modelId,
                 name: model.name,
-                capabilities: { tools: model.tools, input: ['text'], output: ['text'] },
+                capabilities: { tools: model.tools, input: model.sees ? ['text', 'image'] : ['text'], output: ['text'] },
                 limit: { context, output: Math.min(8192, Math.floor(context / 4)) }
               }
             }
@@ -234,7 +236,7 @@ export function readLmStudio(reply: Json): LocalModel[] {
     if (m.type !== 'llm' || !key) return []
     return [{
       id: `lmstudio/${key}`, app: 'lmstudio' as const, key, name: text(m.display_name) ?? key,
-      tools: object(m.capabilities).trained_for_tool_use === true,
+      tools: object(m.capabilities).trained_for_tool_use === true, sees: object(m.capabilities).vision === true,
       size: number(m.size_bytes) ?? 0, maxContext: number(m.max_context_length),
       open: list(m.loaded_instances).map((i) => ({ id: String(i.id), context: number(object(i.config).context_length) ?? 0 }))
     }]
@@ -253,7 +255,7 @@ export async function readOllama(reply: Json, show: (model: string) => Promise<J
     const info = object(details.model_info)
     const room = Object.keys(info).find((k) => k.endsWith('.context_length'))
     return [{
-      id: `ollama/${key}`, app: 'ollama' as const, key, name: key, tools: can.includes('tools'),
+      id: `ollama/${key}`, app: 'ollama' as const, key, name: key, tools: can.includes('tools'), sees: can.includes('vision'),
       size: number(m.size) ?? 0, maxContext: room ? number(info[room]) : null, open: []
     }]
   }))

@@ -12,7 +12,7 @@ it('creates every planned table', () => {
   const db = openDatabase(join(dir, 'a.db'))
   const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
   expect(names.map((r) => r.name)).toEqual([
-    'agents', 'approvals', 'chat_agents', 'chat_messages', 'chats', 'checkpoints', 'connectors', 'events', 'messages', 'projects', 'sessions', 'settings', 'tasks', 'usage_samples'
+    'agents', 'approvals', 'attachments', 'chat_agents', 'chat_messages', 'chats', 'checkpoints', 'connectors', 'events', 'messages', 'projects', 'sessions', 'settings', 'tasks', 'usage_samples'
   ])
   db.close()
 })

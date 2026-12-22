@@ -4,6 +4,8 @@ export type AgentEvent =
   /** externalId is the CLI's own session id, needed to continue later. */
   | { type: 'started'; externalId: string; model: string | null; cliVersion: string | null }
   | { type: 'text'; text: string }
+  /** A message that is still being written, as far as it has come. The whole message follows as 'text'. Not worth storing. */
+  | { type: 'typing'; text: string }
   | { type: 'tool'; id: string; name: string; summary: string }
   | { type: 'tool_result'; id: string; ok: boolean }
   | { type: 'denied'; tool: string; reason: string }
@@ -62,6 +64,10 @@ export interface StartOptions {
   resume?: string
   /** A conversation: the agent may read and search, but changes no file and runs no command. */
   readOnly?: boolean
+  /** Folders outside the work folder that the agent may read, such as files the user attached. */
+  readDirs?: string[]
+  /** Pictures from those folders to show the model right away, where its program can. The prompt names them too. */
+  images?: string[]
 }
 
 export interface AgentRun {

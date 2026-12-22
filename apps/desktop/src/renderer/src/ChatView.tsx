@@ -2,6 +2,7 @@ import type { Chat, ChatMessage } from '@ensemble/core/types'
 import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { AgentSetup } from '../../api'
 import { api, messageOf, onChange } from './api'
+import { AttachButton, AttachedFiles, useAttachments } from './Attach'
 import { Avatar } from './Avatar'
 import { Dialog } from './Dialog'
 import { AnswerBody, useFollow } from './Stream'
@@ -31,6 +32,7 @@ export function ChatView({ chatId, setups, onError, onCreated, onMakeProject, on
   const run = useCallback(async (work: () => Promise<void>) => {
     try { await work() } catch (e) { onError(messageOf(e)) }
   }, [onError])
+  const attached = useAttachments(run)
   const load = useCallback(() => chatId ? run(async () => setChat(await api.getChat(chatId))) : Promise.resolve(), [chatId, run])
   useEffect(() => {
     void load()
@@ -42,15 +44,16 @@ export function ChatView({ chatId, setups, onError, onCreated, onMakeProject, on
   const choices = [...connected.map((s) => s.id), ...(chat?.with.filter((id) => !connected.some((s) => s.id === id)) ?? [])]
   const chosen = picked ?? chat?.with ?? connected.slice(0, 1).map((s) => s.id)
   const working = chat?.working ?? false
-  const ready = text.trim() !== '' && chosen.length > 0 && !busy && !working
+  const ready = text.trim() !== '' && chosen.length > 0 && !busy && !working && !attached.adding
   const follow = useFollow(JSON.stringify([chat?.messages.length, chat?.messages.at(-1)?.text.length, chat?.messages.at(-1)?.step]))
 
   const send = async () => {
     setBusy(true)
     await run(async () => {
       const target = chat ?? await api.newChat({ with: chosen })
-      const next = await api.sendChat({ chatId: target.id, text, with: chosen })
+      const next = await api.sendChat({ chatId: target.id, text, with: chosen, attachments: attached.ids })
       setText('')
+      attached.clear()
       setChat(next)
       setPicked(null)
       if (!chat) onCreated(target.id)
@@ -97,7 +100,7 @@ export function ChatView({ chatId, setups, onError, onCreated, onMakeProject, on
             const answers = answersTo(chat, q)
             return (
               <div key={q.id} style={{ display: 'contents' }}>
-                <div className="me">{q.text}</div>
+                <div className="me">{q.text}<AttachedFiles files={q.attachments} /></div>
                 {answers.length > 1 ? (
                   <div className="compare" role="group" aria-label="Answers side by side">
                     {answers.map((a) => (
@@ -127,11 +130,13 @@ export function ChatView({ chatId, setups, onError, onCreated, onMakeProject, on
       </section>
 
       <form className="composer" onSubmit={submit}>
-        <div className="box">
+        <div {...attached.box}>
+          <AttachedFiles files={attached.files} adding={attached.adding} onRemove={attached.remove} />
           <textarea aria-label="Message" rows={1} autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={enter}
             placeholder={chosen.length > 1 ? `Ask all ${chosen.length}…` : 'Ask anything…'} />
           <div className="bar">
             <div className="to" role="group" aria-label="Who answers">
+              <AttachButton to={attached} />
               <span>With</span>
               <span className="chips">
                 {choices.map((id) => (

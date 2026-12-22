@@ -24,6 +24,9 @@ A desktop app that lets one person run several AI coding agents together on one 
 - **Agents that work at the same time** and message each other or hand tasks on. You see every step, and can stop or continue any of them.
 - **Every step is a checkpoint** you can go back to. Nothing is lost.
 - **Just talk.** Ask one agent, or several at once and compare their answers side by side. Nothing on your computer is changed.
+- **See the result in the app.** A page the team made runs right next to the conversation, pictures and sounds show there too, and you can read what changed. (Next release.)
+- **Give pictures and files along**, such as a screenshot of something you like: choose, drop or paste them. (Next release.)
+- **Answers appear while they are written**, and a notification tells you when work is done or an agent has a question. (Next release.)
 - **How much of each plan is left**, right next to each agent.
 - **Paid tools** such as ElevenLabs for sounds and voices, with your own account, each use only with your OK.
 

@@ -69,6 +69,33 @@ export interface AgentCard {
   activity: Activity[]
 }
 
+/** The largest file the user can attach, in bytes. */
+export const ATTACHMENT_LIMIT = 25 * 1024 * 1024
+
+/** A picture or file the user gave along with a task or a message. */
+export interface Attachment {
+  id: string
+  name: string
+  kind: 'image' | 'file'
+  /** In bytes. */
+  size: number
+}
+
+export type FileKind = 'page' | 'image' | 'sound' | 'video' | 'text'
+
+export interface ResultFile {
+  /** From the project folder, with / between the parts. */
+  path: string
+  kind: FileKind
+  /** What the request did to it. Null when it was not touched. */
+  change: 'made' | 'changed' | 'removed' | null
+}
+
+export interface ProjectResult {
+  /** What the request touched comes first, then the rest. */
+  files: ResultFile[]
+}
+
 export interface AddAgentInput {
   projectId: string
   adapter: string
@@ -98,6 +125,9 @@ export interface Task {
   /** The title of another task that must be done first. */
   after: string | null
   createdAt: number
+  attachments: Attachment[]
+  /** Its work is in the project folder. */
+  delivered: boolean
 }
 
 /** Something an agent wants the user to decide. */
@@ -171,6 +201,8 @@ export interface StartTaskInput {
   prompt: string
   /** Set once the user agreed to save their own changes as a checkpoint first. */
   saveChanges?: boolean
+  /** Ids of files that were added before. */
+  attachments?: string[]
 }
 
 export type StartTaskResult = { status: 'started' } | { status: 'needs_save' }
@@ -198,6 +230,7 @@ export interface ChatMessage {
   step: string | null
   status: ChatMessageStatus
   createdAt: number
+  attachments: Attachment[]
 }
 
 export interface Chat extends ChatSummary {
@@ -218,6 +251,8 @@ export interface SendChatInput {
   text: string
   /** Who answers. Saved as the chat's choice for the next message too. */
   with: string[]
+  /** Ids of files that were added before. */
+  attachments?: string[]
 }
 
 /** An error whose message is written for the user. */

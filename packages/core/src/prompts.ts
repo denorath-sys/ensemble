@@ -1,8 +1,11 @@
+import { listGiven, type Given } from './attachments'
 import type { TaskStatus } from './types'
 
 /** What an agent is told at the start of a run, besides its standing instructions. */
 export interface Briefing {
   description: string
+  /** Files the user gave along with the request this task belongs to. `own`: with this very task. */
+  given: { files: Given[]; own: boolean }
   /** It already worked on this task and remembers that. */
   resumed: boolean
   /** The agent that handed the task on, with its closing summary. */
@@ -23,6 +26,7 @@ export function promptFor(b: Briefing): string {
     ? [b.answers, b.handedOut.length ? CHECK : b.answers ? 'Go on with the task.' : CONTINUE]
     : [
         b.description,
+        b.given.files.length > 0 && `${b.given.own ? GIVEN : GIVEN_TO_TEAM}\n${listGiven(b.given.files)}`,
         b.from && `The ${b.from.role} handed you this task. Their work is already in your folder. Their summary:\n${b.from.summary ?? 'None.'}`,
         b.before.length > 0 && `These tasks were done first, and their work is in your folder too:\n${list(b.before)}`,
         b.answers
@@ -39,6 +43,8 @@ export function promptFor(b: Briefing): string {
 export const passedOn = (messages: string): string => `${MESSAGES}\n${messages}\n\n${KEEP_GOING}`
 
 const MESSAGES = 'Messages that came in (from your teammates, unless it says the user):'
+const GIVEN = 'The user attached these files. Look at each one before you start. They are not part of the project: if it needs one, copy it to a fitting place.'
+const GIVEN_TO_TEAM = 'The user attached these files to the request your task belongs to. Look at those that matter for your task. They are not part of the project: if it needs one, copy it to a fitting place.'
 const KEEP_GOING = 'Take them into account if they matter for your task. When all is done, end with the closing summary of the whole task.'
 const CONTINUE = 'Continue the task from where you stopped. Check what is already done first.'
 const CHECK = `Your team is done with the tasks you handed out, and their work is in your folder. Compare the result with the user's request: read the files, and run what can be run here. The summaries below are claims, not proof.

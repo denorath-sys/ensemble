@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ClaudeCodeAdapter, type AgentEvent, type AgentRun } from '../src'
-import { buildArgs, parseAuth, parseMessage } from '../src/claude-code'
+import { buildArgs, parseAuth, parseMessage, parsePiece } from '../src/claude-code'
 
 const fake = fileURLToPath(new URL('./fake-claude.mjs', import.meta.url))
 const adapter = new ClaudeCodeAdapter(fake)
@@ -19,7 +19,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
 
 async function collect(run: AgentRun, onEvent?: (e: AgentEvent) => void): Promise<AgentEvent[]> {
   const events: AgentEvent[] = []
-  for await (const e of run.stream()) { events.push(e); onEvent?.(e) }
+  for await (const e of run.stream()) { if (e.type !== 'typing') events.push(e); onEvent?.(e) }
   return events
 }
 
@@ -94,6 +94,22 @@ describe('conversation', () => {
     expect(again.at(-1)).toMatchObject({ message: 'Again, Claude says: more' })
   })
 
+  it('shows a message while it is being written', async () => {
+    const seen: string[] = []
+    for await (const e of (await adapter.start({ ...options('TALK three little words'), readOnly: true })).stream()) {
+      if (e.type === 'typing' || e.type === 'text') seen.push(`${e.type}: ${e.text}`)
+    }
+    expect(seen[0]).toBe('typing: First, ')
+    expect(seen.at(-2)).toBe('typing: First, Claude says: three little words')
+    expect(seen.at(-1)).toBe('text: First, Claude says: three little words')
+  })
+
+  it('may read the folders with attached files', () => {
+    const args = buildArgs({ ...options('x'), readOnly: true, readDirs: ['/a b/1', '/a b/2'], resume: 's' })
+    expect(args.slice(args.indexOf('--add-dir'))).toEqual(['--add-dir', '/a b/1', '/a b/2', '--resume', 's'])
+    expect(buildArgs(options('x'))).not.toContain('--add-dir')
+  })
+
   it('offers reading and searching tools only', () => {
     const args = buildArgs({ ...options('x'), readOnly: true })
     expect(args[args.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,WebSearch')
@@ -114,6 +130,16 @@ describe('flags and parsing', () => {
   it('reads the real signed-out output of version 2.1.353', () => {
     const real = { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', usage: { input_tokens: 0, output_tokens: 0 } }
     expect(parseMessage(real, '/w').result).toMatchObject({ outcome: 'failed', message: 'Not logged in · Please run /login' })
+  })
+
+  it('takes only the text of the main conversation from the pieces', () => {
+    const piece = (event: object, parent: string | null = null) => parsePiece({ type: 'stream_event', parent_tool_use_id: parent, event })
+    expect(piece({ type: 'content_block_start', content_block: { type: 'tool_use' } })).toBe('new')
+    expect(piece({ type: 'content_block_delta', delta: { type: 'text_delta', text: ' and' } })).toEqual({ text: ' and' })
+    expect(piece({ type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '{' } })).toBeNull()
+    expect(piece({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'x' } }, 'helper')).toBeNull()
+    expect(piece({ type: 'message_stop' })).toBeNull()
+    expect(parsePiece({ type: 'assistant' })).toBeNull()
   })
 
   it('ignores unknown and malformed messages', () => {

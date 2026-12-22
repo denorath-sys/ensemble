@@ -1,9 +1,12 @@
 import type { AgentEvent } from '@ensemble/adapters/types'
 import type { Activity, AgentCard, ChatMessage, Task, TaskStatus } from '@ensemble/core/types'
 import { useEffect, useRef } from 'react'
+import { agentKey, answerKey } from '../../api'
 import { api } from './api'
+import { AttachedFiles } from './Attach'
 import { Avatar } from './Avatar'
 import { Text } from './Text'
+import { useTyping } from './typing'
 
 type Run = (work: () => Promise<void>) => Promise<void>
 
@@ -15,36 +18,48 @@ const STATUS: Record<TaskStatus, string> = {
 export function useFollow(key: unknown) {
   const ref = useRef<HTMLElement>(null)
   const first = useRef(true)
+  const near = useRef(true)
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 160
-    if (first.current || near) el.scrollTo({ top: el.scrollHeight })
+    if (first.current || near.current) el.scrollTo({ top: el.scrollHeight })
     // Until there is enough to scroll, the next content still counts as the first.
     if (el.scrollHeight > el.clientHeight) first.current = false
   }, [key])
+  // A message that is being written grows between two entries.
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const look = () => { near.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160 }
+    const grown = new ResizeObserver(() => { if (near.current) el.scrollTo({ top: el.scrollHeight }) })
+    el.addEventListener('scroll', look, { passive: true })
+    for (const child of el.children) grown.observe(child)
+    return () => { el.removeEventListener('scroll', look); grown.disconnect() }
+  }, [])
   return ref
 }
 
 /** What the user asked, and what the agent and the team made of it. */
-export function RequestBlock({ request, parts, agents, programOf, canStart, run }: {
+export function RequestBlock({ request, parts, agents, programOf, canStart, onSee, run }: {
   request: Task
   parts: Task[]
   agents: AgentCard[]
   programOf: (agentId: string) => string
   canStart: (task: Task) => boolean
+  /** Shows what came out of it. */
+  onSee: (requestId: string) => void
   run: Run
 }) {
   const agent = agents.find((a) => a.id === request.agentId)
   const live = request.status === 'in_progress' && agent?.status === 'working' ? agent : null
   return (
     <>
-      <div className="me">{request.description || request.title}</div>
+      <div className="me">{request.description || request.title}<AttachedFiles files={request.attachments} /></div>
       <div className="msg">
         <Avatar name={request.agentRole} />
         <div className="body">
           <div className="who">{request.agentRole} <small>{programOf(request.agentId)}</small></div>
-          {live && <Live activity={live.activity} />}
+          {live && <Live agentId={live.id} activity={live.activity} />}
           {!live && request.result && (
             request.status === 'blocked' ? <p className="failed-text">{request.result}</p> : <Text>{request.result}</Text>
           )}
@@ -53,6 +68,7 @@ export function RequestBlock({ request, parts, agents, programOf, canStart, run 
               <TaskRow key={t.id} task={t} own={t === request} agents={agents} canStart={canStart(t)} run={run} />
             ))}
           </ul>
+          {!live && [request, ...parts].some((t) => t.delivered) && <button onClick={() => onSee(request.id)}>See the result</button>}
         </div>
       </div>
     </>
@@ -93,13 +109,14 @@ function TaskRow({ task, own, agents, canStart, run }: { task: Task; own: boolea
 }
 
 /** An agent at work: what it last said and did, with all its steps folded away. */
-function Live({ activity }: { activity: Activity[] }) {
+function Live({ agentId, activity }: { agentId: string; activity: Activity[] }) {
+  const typing = useTyping(agentKey(agentId))
   const said = activity.filter((a) => a.event.type === 'text').at(-1)
   const step = lastStep(activity)
   const steps = activity.filter((a) => line(a, activity) !== null)
   return (
     <>
-      {said?.event.type === 'text' && <Text>{said.event.text}</Text>}
+      {typing ? <Text>{typing}</Text> : said?.event.type === 'text' && <Text>{said.event.text}</Text>}
       <p className="working-text" role="status">{step ?? 'Working…'}</p>
       {steps.length > 1 && (
         <details className="steps">
@@ -148,11 +165,13 @@ export function statusOf(task: Task): string {
 
 /** One agent's answer in a conversation. */
 export function AnswerBody({ message }: { message: ChatMessage }) {
+  const typing = useTyping(answerKey(message.id))
   if (message.status === 'working') {
+    const text = typing ?? message.text
     return (
       <>
-        {message.text && <Text>{message.text}</Text>}
-        <p className="working-text" role="status">{message.step ?? 'Thinking…'}</p>
+        {text && <Text>{text}</Text>}
+        <p className="working-text" role="status">{message.step ?? (text ? 'Writing…' : 'Thinking…')}</p>
       </>
     )
   }

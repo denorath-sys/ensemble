@@ -25,6 +25,19 @@ if (args[0] === '--version') {
   const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : null
   const session_id = resume ?? '11111111-2222-4333-8444-555555555555'
   const say = (content) => out({ type: 'assistant', parent_tool_use_id: null, session_id, message: { role: 'assistant', content } })
+  // Word by word first, then the whole message, like the real one.
+  const write_out = async (text) => {
+    if (args.includes('--include-partial-messages')) {
+      const piece = (event) => out({ type: 'stream_event', parent_tool_use_id: null, session_id, event })
+      piece({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })
+      for (const part of text.match(/\S+\s*/g) ?? []) {
+        piece({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: part } })
+        if (process.env.FAKE_TYPE_MS) await wait(Number(process.env.FAKE_TYPE_MS))
+      }
+      piece({ type: 'content_block_stop', index: 0 })
+    }
+    say([{ type: 'text', text }])
+  }
   const tool = (id, name, input, is_error = false) => {
     say([{ type: 'tool_use', id, name, input }])
     out({ type: 'user', parent_tool_use_id: null, session_id, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error }] } })
@@ -55,7 +68,7 @@ if (args[0] === '--version') {
       for (const [name, body] of Object.entries(demo.files ?? {})) write(name, body)
       if (!demo.talk) out({ type: 'rate_limit_event', session_id, rate_limit_info: { status: 'allowed', resetsAt: 1800000000, unifiedWindows: { five_hour: { utilization: 0.31, resetsAt: 1800000000 }, seven_day: { utilization: 0.22 } } } })
       await wait(Number(process.env[demo.talk ? 'FAKE_TALK_MS' : 'FAKE_WORK_MS'] ?? 50))
-      say([{ type: 'text', text: demo.say }])
+      await write_out(demo.say)
       result({ result: demo.say })
       continue
     }
@@ -87,12 +100,12 @@ if (args[0] === '--version') {
       write('talk.txt', 'should not be here')
       await wait(Number(process.env.FAKE_TALK_MS ?? 30))
       const answer = `${resume ? 'Again' : 'First'}, Claude says: ${prompt.slice(prompt.lastIndexOf('TALK') + 4).trim()}`
-      say([{ type: 'text', text: answer }])
+      await write_out(answer)
       result({ result: answer })
       continue
     }
     if (prompt.includes('NOTHING')) { result({ result: 'Nothing to change.' }); continue }
-    say([{ type: 'text', text: 'I will make the page.' }])
+    await write_out('I will make the page.')
     out({ type: 'rate_limit_event', session_id, rate_limit_info: { status: 'allowed_warning', resetsAt: 1800000000, unifiedWindows: { five_hour: { utilization: 0.63, resetsAt: 1800000000 }, seven_day: { utilization: 0.56 } } } })
     out({ type: 'system', subtype: 'permission_denied', session_id, tool_name: 'WebFetch', message: 'No one can approve this' })
     await wait(Number(process.env.FAKE_WORK_MS ?? 50))

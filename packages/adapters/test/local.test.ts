@@ -20,7 +20,7 @@ const adapterFor = (places: { lmStudio?: string; ollama?: string }) => new Local
 const options = (prompt: string) => ({ workdir: work, prompt, instructions: 'You are the Writer.', protectedPaths: [join(work, '.git')] })
 async function collect(run: AgentRun): Promise<AgentEvent[]> {
   const events: AgentEvent[] = []
-  for await (const e of run.stream()) events.push(e)
+  for await (const e of run.stream()) if (e.type !== 'typing') events.push(e)
   return events
 }
 
@@ -103,7 +103,7 @@ describe('Local models', () => {
   })
 
   it('allows OpenCode nothing but the local model', () => {
-    const model: LocalModel = { id: 'ollama/m', app: 'ollama', key: 'm', name: 'M', tools: true, size: 1, maxContext: null, open: [] }
+    const model: LocalModel = { id: 'ollama/m', app: 'ollama', key: 'm', name: 'M', tools: true, sees: false, size: 1, maxContext: null, open: [] }
     const preset = localPreset(model, 'm', 32768, 'http://127.0.0.1:11434/v1')
     const config = JSON.parse(preset.env!.OPENCODE_CONFIG_CONTENT!)
     expect(config.policies.slice(0, 2)).toEqual([
@@ -114,7 +114,7 @@ describe('Local models', () => {
   })
 
   it('picks the open model, else the largest that fits in memory', () => {
-    const m = (id: string, size: number, more: Partial<LocalModel> = {}): LocalModel => ({ id, app: 'lmstudio', key: id, name: id, tools: true, size, maxContext: null, open: [], ...more })
+    const m = (id: string, size: number, more: Partial<LocalModel> = {}): LocalModel => ({ id, app: 'lmstudio', key: id, name: id, tools: true, sees: false, size, maxContext: null, open: [], ...more })
     const all = [m('small', 2), m('medium', 7), m('large', 30), m('talker', 6, { tools: false })]
     expect(pickModel(all, null, 16)?.id).toBe('medium')
     expect(pickModel(all, 'large', 16)?.id).toBe('large')

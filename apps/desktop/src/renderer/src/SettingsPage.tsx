@@ -19,6 +19,8 @@ export function useTheme(): void {
 }
 
 export function SettingsPage() {
+  const [notify, setNotify] = useState<boolean | null>(null)
+  useEffect(() => { void api.getNotify().then(setNotify) }, [])
   const [theme, setTheme] = useState<Theme>(read)
   const choose = (next: Theme) => {
     setTheme(next)
@@ -42,6 +44,15 @@ export function SettingsPage() {
             ))}
           </div>
         </fieldset>
+        <div className="settings">
+          <h2>Notifications</h2>
+          <label className="checkbox">
+            <input type="checkbox" checked={notify ?? true} disabled={notify === null}
+              onChange={(e) => { setNotify(e.target.checked); void api.setNotify(e.target.checked) }} />
+            Tell me when work is done or an agent has a question
+          </label>
+          <p className="hint">Only while you are using another app. Your computer may ask once whether Ensemble may send notifications.</p>
+        </div>
         <div className="settings">
           <h2>About Ensemble</h2>
           <p>Ensemble runs the AI apps you already use as one team, with your own plans. It never sees your passwords.</p>

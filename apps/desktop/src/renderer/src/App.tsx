@@ -2,7 +2,7 @@ import type { ChatSummary, ProjectDetail } from '@ensemble/core/types'
 import { useCallback, useEffect, useState } from 'react'
 import type { AgentSetup, ProjectItem } from '../../api'
 import { AgentsPage, type AgentsTab } from './AgentsPage'
-import { api, messageOf, onChange } from './api'
+import { api, messageOf, onChange, onGo } from './api'
 import { ChatView } from './ChatView'
 import { Dialog } from './Dialog'
 import { Home } from './Home'
@@ -51,6 +51,13 @@ export function App() {
     })
     return () => { window.removeEventListener('focus', loadLists); off() }
   }, [loadLists, loadSetups])
+
+  // The user clicked a notification.
+  useEffect(() => onGo((place) => {
+    setError(null)
+    if ('chatId' in place) setView({ name: 'chat', chatId: place.chatId })
+    else void api.openProject(place.projectId).then((project) => setView({ name: 'project', project }), (e) => setError(messageOf(e)))
+  }), [])
 
   const go = (next: View) => { setError(null); setView(next) }
   const show = (project: ProjectDetail) => {

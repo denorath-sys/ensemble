@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AgentAdapter, AgentRun, RunResult } from '@ensemble/adapters/types'
+import { listGiven, type Attachments } from './attachments'
 import type { ProjectStore } from './projects'
 import {
   UserError,
@@ -17,6 +18,10 @@ interface Options {
   chatRoot: string
   /** Called with the chat's id, and with its project's id when it has one. */
   onChange: (id: string) => void
+  /** Called while an answer is being written, with the answer as far as it has come. */
+  onTyping?: (answerId: number, text: string) => void
+  /** Files the user gives along with messages. */
+  attachments?: Attachments
   /** How long an agent may go without any sign of life, in milliseconds. */
   quietLimit?: number
   /** Whether an agent is installed and signed in. Asks the CLI itself when left out. */
@@ -64,12 +69,14 @@ export class Chats {
 
   get(id: string): Chat {
     const row = this.row(id)
+    const files = this.o.attachments?.ofChat(id)
     const messages = this.o.db.prepare('SELECT * FROM chat_messages WHERE chat_id = ? ORDER BY id').all(id) as unknown as MessageRow[]
     return {
       ...this.summary(row),
       with: JSON.parse(row.with_adapters) as string[],
       messages: messages.map((m): ChatMessage => ({
-        id: m.id, adapter: m.adapter, replyTo: m.reply_to, text: m.text, step: m.step, status: m.status, createdAt: m.created_at
+        id: m.id, adapter: m.adapter, replyTo: m.reply_to, text: m.text, step: m.step, status: m.status, createdAt: m.created_at,
+        attachments: files?.get(m.id) ?? []
       }))
     }
   }
@@ -98,6 +105,8 @@ export class Chats {
     const text = input.text.trim()
     if (!text) throw new UserError('Write a message first.')
     this.check(input.with)
+    const files = input.attachments ?? []
+    this.o.attachments?.check(files)
     const chat = this.row(input.chatId)
     if (chat.project_id && this.o.projects.get(chat.project_id).missing) throw new UserError('This project’s folder was moved or deleted.')
     const busy = [...this.running.values()].some((r) => r.chatId === chat.id)
@@ -106,6 +115,7 @@ export class Chats {
     const now = Date.now()
     const insert = this.o.db.prepare('INSERT INTO chat_messages (chat_id, adapter, reply_to, text, status, created_at) VALUES (?,?,?,?,?,?)')
     const question = Number(insert.run(chat.id, null, null, text, 'done', now).lastInsertRowid)
+    this.o.attachments?.give(files, { messageId: question })
     const first = this.o.db.prepare('SELECT count(*) AS n FROM chat_messages WHERE chat_id = ? AND adapter IS NULL').get(chat.id) as { n: number }
     this.o.db.prepare('UPDATE chats SET with_adapters = ?, updated_at = ?, title = CASE WHEN ? = 1 THEN ? ELSE title END WHERE id = ?')
       .run(JSON.stringify(input.with), now, first.n, titleOf(text), chat.id)
@@ -160,12 +170,15 @@ export class Chats {
       .get(chat.id, adapterId) as { external_id: string | null; seen_id: number } | undefined
     if (job.stopped) return this.finish(answer, 'stopped', 'Stopped.')
 
+    const given = [...(this.o.attachments?.ofChat(chat.id) ?? [])].map(([message, files]) => ({ message, files: files.map((f) => ({ path: this.o.attachments!.find(f.id)!, kind: f.kind })) }))
     const run = await adapter.start({
       workdir: chat.folder,
       prompt: this.promptFor(chat.id, adapterId, question, session?.external_id ? session.seen_id : 0),
       instructions: this.instructionsFor(chat),
       protectedPaths: [chat.folder],
       readOnly: true,
+      readDirs: given.flatMap((g) => g.files.map((f) => dirname(f.path))),
+      images: given.filter((g) => g.message === question).flatMap((g) => g.files.filter((f) => f.kind === 'image').map((f) => f.path)),
       ...(session?.external_id ? { resume: session.external_id } : {})
     })
     job.run = run
@@ -194,11 +207,15 @@ export class Chats {
           this.o.db.prepare('INSERT INTO chat_agents (chat_id, adapter, external_id) VALUES (?,?,?) ON CONFLICT DO UPDATE SET external_id = excluded.external_id')
             .run(chat.id, adapterId, event.externalId)
         }
+        if (event.type === 'typing' || event.type === 'text') this.o.onTyping?.(answer, event.text)
+        // Kept for when it is stopped halfway, but not written to the disk for every word.
+        if (event.type === 'typing') { text = event.text; continue }
         if (event.type === 'text') { text = event.text; update.run(text, null, answer) }
         if (event.type === 'tool') update.run(text, event.summary, answer)
         if (event.type === 'finished') result = event
         this.changed(chat.id)
       }
+      if (text) update.run(text, null, answer)
     } finally {
       clearTimeout(watchdog)
     }
@@ -208,14 +225,21 @@ export class Chats {
 
   /** The new message, with what was said since this agent last took part. */
   private promptFor(chatId: string, adapterId: string, question: number, seenId: number): string {
-    const message = this.textOf(question)
+    const message = this.said(chatId, question, this.textOf(question))
     const missed = (this.o.db.prepare(`
       SELECT * FROM chat_messages
       WHERE chat_id = ? AND id > ? AND id < ? AND status = 'done' AND (adapter IS NULL OR adapter != ?)
       ORDER BY id DESC LIMIT ?`).all(chatId, seenId, question, adapterId, CATCH_UP_MESSAGES) as unknown as MessageRow[]).reverse()
     if (missed.length === 0) return message
-    const said = missed.map((m) => `${m.adapter ? this.nameOf(m.adapter) : 'User'}: ${cut(m.text)}`).join('\n\n')
+    const said = missed.map((m) => `${m.adapter ? this.nameOf(m.adapter) : 'User'}: ${this.said(chatId, m.id, cut(m.text))}`).join('\n\n')
     return `Earlier in this conversation, which you did not take part in:\n\n${said}\n\nNow the user says:\n${message}`
+  }
+
+  /** A message together with the files the user gave with it. */
+  private said(chatId: string, id: number, text: string): string {
+    const files = this.o.attachments?.ofChat(chatId).get(id)
+    if (!files) return text
+    return `${text}\n\nThe user attached these files. Look at each one before you answer:\n${listGiven(files.map((f) => ({ path: this.o.attachments!.find(f.id)!, kind: f.kind })))}`
   }
 
   private instructionsFor(chat: ChatRow): string {

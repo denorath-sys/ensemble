@@ -188,7 +188,21 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX chat_messages_by_chat ON chat_messages(chat_id, id);
   `,
   // Small choices of the user, such as which local model to use.
-  'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;'
+  'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;',
+  // Files the user gave along with a task or a message. Neither: not sent yet.
+  `
+  CREATE TABLE attachments (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('image','file')),
+    size INTEGER NOT NULL,
+    task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+    message_id INTEGER REFERENCES chat_messages(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX attachments_by_task ON attachments(task_id);
+  CREATE INDEX attachments_by_message ON attachments(message_id);
+  `
 ]
 
 export function readSetting(db: DatabaseSync, key: string): string | null {

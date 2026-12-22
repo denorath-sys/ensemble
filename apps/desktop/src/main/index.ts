@@ -1,13 +1,15 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { capture, catalogAdapters, createAdapters, findProgram } from '@ensemble/adapters'
-import { Chats, Connectors, ELEVENLABS, openDatabase, ProjectStore, readSetting, saveSetting, TaskRunner, UserError, type ConnectorPreset } from '@ensemble/core'
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron'
-import { API_METHODS, CHANGED, type EnsembleApi, type Reply } from '../api'
+import { Attachments, Chats, Connectors, ELEVENLABS, openDatabase, ProjectStore, readSetting, Results, saveSetting, TaskRunner, UserError, type ConnectorPreset } from '@ensemble/core'
+import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell } from 'electron'
+import { agentKey, answerKey, API_METHODS, CHANGED, GO, TYPING, type EnsembleApi, type Reply } from '../api'
 import { APP_ORIGIN, registerAppScheme, serveApp } from './app-protocol'
 import { Catalog } from './catalog'
+import { Notices, type Notice } from './notices'
 import { ENSEMBLE_OAUTH, OAUTH_PORTS } from './oauth-app'
+import { guardPreview, servePreview } from './preview'
 import { KeychainSecrets } from './secrets'
 import { Setups } from './setups'
 
@@ -24,12 +26,58 @@ function changed(what: string): void {
   setTimeout(() => {
     waiting.delete(what)
     if (window && !window.isDestroyed()) window.webContents.send(CHANGED, what)
+    lookForNotices(what)
   }, 80)
 }
+let lookForNotices: (what: string) => void = () => {}
 
-interface Parts { store: ProjectStore; runner: TaskRunner; chats: Chats; setups: Setups; catalog: Catalog; connectors: Connectors }
+/** Passes on what an agent is writing. Words come faster than anyone can read, so only the latest state is sent. */
+const typed = new Map<string, string>()
+function typing(key: string, text: string): void {
+  if (typed.size === 0) {
+    setTimeout(() => {
+      if (window && !window.isDestroyed()) for (const [k, t] of typed) window.webContents.send(TYPING, k, t)
+      typed.clear()
+    }, 60)
+  }
+  typed.set(key, text)
+}
 
-function createApi({ store, runner, chats, setups, catalog, connectors }: Parts): EnsembleApi {
+function showWindow(): void {
+  if (!window) return createWindow()
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+}
+
+/** Notifications on screen. Without a reference, a click on one would get lost. */
+const shown = new Set<Notification>()
+/** `log`: in tests, a file that takes the notices instead of the computer's own notifications. */
+function notify(notice: Notice, log: string | undefined): void {
+  if (log) return appendFileSync(log, `${JSON.stringify(notice)}\n`)
+  if (window?.isFocused()) return
+  if (process.platform === 'darwin') app.dock?.bounce()
+  else window?.flashFrame(true)
+  if (!Notification.isSupported()) return
+  const notification = new Notification({ title: notice.title, body: notice.body })
+  shown.add(notification)
+  notification.on('click', () => {
+    showWindow()
+    window?.webContents.send(GO, notice.place)
+    shown.delete(notification)
+  })
+  notification.on('close', () => shown.delete(notification))
+  // On macOS this happens when the app is not signed. The dock icon has bounced already.
+  notification.on('failed', (_, error) => { console.error('Notification failed', error); shown.delete(notification) })
+  notification.show()
+}
+
+interface Parts {
+  store: ProjectStore; runner: TaskRunner; chats: Chats; setups: Setups; catalog: Catalog; connectors: Connectors
+  results: Results; attachments: Attachments; notifying: { on: boolean; save: (on: boolean) => void }
+}
+
+function createApi({ store, runner, chats, setups, catalog, connectors, results, attachments, notifying }: Parts): EnsembleApi {
   return {
     listProjects: async () => store.list().map((p) => {
       const team = runner.team(p.id)
@@ -79,6 +127,18 @@ function createApi({ store, runner, chats, setups, catalog, connectors }: Parts)
     stopTask: async (id) => runner.stopTask(id),
     cancelTask: async (id) => runner.cancelTask(id),
     answerQuestion: async (id, answer) => runner.answerQuestion(id, answer),
+    getResult: (projectId, requestId) => results.of(projectId, requestId),
+    getDiff: (projectId, requestId, file) => results.diff(projectId, requestId, file),
+    getText: (projectId, file) => results.text(projectId, file),
+    revealFile: async (projectId, file) => {
+      const path = results.find(projectId, file)
+      if (!path) throw new UserError('This file is no longer in the project folder.')
+      shell.showItemInFolder(path)
+    },
+    addAttachment: (name, data) => attachments.add(name, new Uint8Array(data)),
+    removeAttachment: (id) => attachments.remove(id),
+    getNotify: async () => notifying.on,
+    setNotify: async (on) => { notifying.on = on; notifying.save(on) },
     goBack: async (projectId, checkpointId) => {
       await runner.goBack(projectId, checkpointId)
       return store.get(projectId)
@@ -171,6 +231,7 @@ function quitSafely(runner: TaskRunner, chats: Chats, setups: Setups, connectors
         })
         if (response === 1) { state = 'open'; return }
       }
+      lookForNotices = () => {} // Work that is stopped now was stopped by the user.
       setups.cancelAll()
       await Promise.all([runner.shutdown(), chats.shutdown()])
       await Promise.all([connectors.close(), setups.close()])
@@ -203,24 +264,25 @@ function createWindow(): void {
       preload: join(here, '../preload/index.cjs'),
       contextIsolation: true,
       sandbox: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      // A previewed page could show one message after another. This adds a way to stop them.
+      safeDialogs: true
     }
   })
   window.once('ready-to-show', () => window?.show())
   window.on('closed', () => { window = null })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
+  guardPreview(window.webContents)
   void (devUrl ? window.loadURL(devUrl) : window.loadURL(`${APP_ORIGIN}/index.html`))
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    if (!window) return createWindow()
-    if (window.isMinimized()) window.restore()
-    window.focus()
-  })
+  app.on('second-instance', showWindow)
+  // Windows shows notifications only for an app it can tell apart. The same id as in electron-builder.yml.
+  if (process.platform === 'win32') app.setAppUserModelId('org.ensemble.desktop')
 
   void app.whenReady().then(() => {
     serveApp(join(here, '../renderer'))
@@ -249,16 +311,30 @@ if (!app.requestSingleInstanceLock()) {
         openUrl: (url) => { void shell.openExternal(url.href) },
         onChange: () => changed('connectors')
       })
+      const attachments = new Attachments(db, join(dataDir, 'attachments'))
+      const results = new Results(db, store)
+      servePreview((host, path) => (host === 'attachments' ? attachments.find(path.slice(1)) : results.find(host, path)))
       const runner = new TaskRunner({
-        db, projects: store, adapters, connectors, worktreeRoot: join(dataDir, 'worktrees'),
+        db, projects: store, adapters, connectors, attachments, onTyping: (agentId, text) => typing(agentKey(agentId), text),
+        worktreeRoot: join(dataDir, 'worktrees'),
         onChange: (projectId) => { changed(projectId); keepAwake(runner.busy || chats.busy) }
       })
       const chats = new Chats({
-        db, projects: store, adapters, chatRoot: join(dataDir, 'chats'),
+        db, projects: store, adapters, attachments, onTyping: (id, text) => typing(answerKey(id), text), chatRoot: join(dataDir, 'chats'),
         isReady: (adapter) => setups.requireReady(adapter.id).then(() => true, () => false),
         onChange: (id) => { changed(id); keepAwake(runner.busy || chats.busy) }
       })
-      registerApi(createApi({ store, runner, chats, setups, catalog, connectors }))
+      const notifying = { on: readSetting(db, 'notify') !== 'off', save: (on: boolean) => saveSetting(db, 'notify', on ? 'on' : 'off') }
+      const notices = new Notices((notice) => { if (notifying.on) notify(notice, test('ENSEMBLE_NOTICES')) })
+      lookForNotices = (what) => {
+        const project = store.list().find((p) => p.id === what)
+        if (project) return notices.project(project, runner.team(what))
+        if (!chats.list().some((c) => c.id === what)) return
+        const chat = chats.get(what)
+        const title = chat.projectId ? store.get(chat.projectId).name : chat.title
+        notices.chat(chat, title, (id) => adapters.find((a) => a.id === id)?.name ?? id)
+      }
+      registerApi(createApi({ store, runner, chats, setups, catalog, connectors, results, attachments, notifying }))
       quitSafely(runner, chats, setups, connectors, () => db.close())
     } catch (error) {
       console.error('Database could not be opened', error)

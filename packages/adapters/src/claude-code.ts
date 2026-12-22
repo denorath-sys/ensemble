@@ -76,6 +76,7 @@ export function buildArgs(o: StartOptions): string[] {
     '--print', '--verbose',
     '--input-format', 'stream-json',
     '--output-format', 'stream-json',
+    '--include-partial-messages',
     // File edits inside the work folder are fine; anything that would ask is refused.
     '--permission-mode', 'acceptEdits',
     '--permission-prompts', 'none',
@@ -91,6 +92,8 @@ export function buildArgs(o: StartOptions): string[] {
       }),
       '--allowedTools', `mcp__${TEAM}`
     ] : []),
+    // It reads pictures from there by itself, and makes large ones smaller.
+    ...(o.readDirs?.length ? ['--add-dir', ...o.readDirs] : []),
     ...(o.resume ? ['--resume', o.resume] : [])
   ]
 }
@@ -98,6 +101,8 @@ export function buildArgs(o: StartOptions): string[] {
 class ClaudeRun extends CliRun {
   private readonly workdir: string
   private readonly onUsage: (usage: UsageLimit[]) => void
+  /** The message being written, as far as it has come. */
+  private typing = ''
 
   constructor(file: string, options: StartOptions, onUsage: (usage: UsageLimit[]) => void) {
     super('Claude Code', file, buildArgs(options), options.workdir, options.team && { [TEAM_TOKEN]: options.team.token })
@@ -117,6 +122,12 @@ class ClaudeRun extends CliRun {
   private read(line: string): void {
     let message: unknown
     try { message = JSON.parse(line) } catch { return }
+    const piece = parsePiece(message)
+    if (piece !== null) {
+      this.typing = piece === 'new' ? '' : this.typing + piece.text
+      if (this.typing.trim()) this.events.push({ type: 'typing', text: this.typing })
+      return
+    }
     const parsed = parseMessage(message, this.workdir)
     for (const event of parsed.events) this.events.push(event)
     if (parsed.usage?.length) this.onUsage(parsed.usage)
@@ -126,6 +137,15 @@ class ClaudeRun extends CliRun {
       if (!parsed.queued) this.child.stdin.end()
     }
   }
+}
+
+/** Part of a message that is still being written: the start of a new block, or more of its text. Null for anything else. */
+export function parsePiece(m: unknown): 'new' | { text: string } | null {
+  if (!isObject(m) || m.type !== 'stream_event' || m.parent_tool_use_id) return null
+  const event = object(m.event)
+  if (event.type === 'content_block_start') return 'new'
+  const delta = object(event.delta)
+  return event.type === 'content_block_delta' && delta.type === 'text_delta' ? { text: String(delta.text) } : null
 }
 
 interface Parsed { events: AgentEvent[]; usage?: UsageLimit[]; result?: RunResult; queued?: boolean }

@@ -185,7 +185,7 @@ textarea { resize: vertical; }
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 10px 10px 10px 14px; display: grid; gap: 8px; }
 .box:focus-within { border-color: var(--control-line); }
 .box textarea { border: 0; padding: 4px 0; background: none; resize: none; min-height: 24px; max-height: 240px; outline: none; field-sizing: content; }
-.bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bar { display: flex; justify-content: space-between; align-items: end; gap: 8px; }
 .to { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); flex-wrap: wrap; min-width: 0; }
 .to select { padding: 3px 8px; border-radius: 99px; border-color: var(--line); font-size: 12.5px; color: var(--text); }
 .send { width: 32px; height: 32px; padding: 0; border-radius: 10px; display: grid; place-items: center; font-size: 16px; flex: none; }
@@ -203,6 +203,44 @@ textarea { resize: vertical; }
 .estimate summary { cursor: pointer; }
 .estimate ul { display: grid; gap: 4px; margin: 6px 0; }
 .estimate .warn { color: var(--pay); }
+
+/* Attached files */
+.box.over { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.attach { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; cursor: pointer; flex: none; position: relative; }
+.attach:hover { background: var(--me); color: var(--text); }
+.attach:has(:focus-visible) { outline: 2px solid var(--accent); }
+.attach input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.attach svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.attached { display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
+.attached li { display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 4px 8px 4px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 12.5px; }
+.attached img, .sheet { width: 34px; height: 34px; border-radius: 7px; object-fit: cover; flex: none; }
+.sheet { display: grid; place-items: center; background: var(--me); color: var(--muted); font-size: 10px; font-weight: 650; text-transform: uppercase; }
+.attached-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attached button { padding: 0 4px; color: var(--muted); }
+.me .attached { margin-top: 8px; justify-content: flex-end; }
+
+/* A result next to the conversation */
+.project.seeing { grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr); }
+@media (max-width: 1080px) {
+  .project.seeing { grid-template-columns: minmax(0, 1fr); }
+  .project.seeing .column { display: none; }
+}
+.project.seeing .panel-toggle { display: none; }
+.result { border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.result .top { padding: 8px 12px; }
+.result .top select { flex: 1; min-width: 60px; padding: 4px 8px; text-overflow: ellipsis; }
+.result iframe { flex: 1; border: 0; width: 100%; background: #fff; color-scheme: light; }
+.pad { padding: 16px 18px; overflow: auto; flex: 1; min-height: 0; margin: 0; }
+.centre { display: grid; place-items: center; }
+.centre img, .centre video { max-width: 100%; max-height: 100%; min-height: 0; border-radius: 8px; }
+.code, .diff { font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.diff { flex: 1; min-height: 0; overflow: auto; padding: 8px 0; }
+.diff > div { display: grid; grid-template-columns: 26px minmax(0, 1fr); padding-right: 12px; }
+.diff span { text-align: center; color: var(--muted); }
+.diff code { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.55em; }
+.diff .added { background: var(--accent-soft); }
+.diff .gone { background: var(--pay-soft); }
+.diff .gap { color: var(--muted); }
 
 /* Side panel */
 .panel { border-left: 1px solid var(--line); background: var(--panel); padding: 16px; display: grid; align-content: start; gap: 22px; overflow-y: auto; min-width: 0; }
@@ -283,6 +321,7 @@ textarea { resize: vertical; }
 .key-form { display: grid; gap: 6px; }
 .key-form input { min-width: 240px; flex: 1; }
 .checkbox { display: flex; align-items: center; gap: 8px; }
+.checkbox input { accent-color: var(--accent); }
 .backup summary { cursor: pointer; color: var(--accent); font-size: 13px; }
 .backup[open] { display: grid; gap: 8px; }
 .settings { display: grid; gap: 10px; justify-items: start; }
